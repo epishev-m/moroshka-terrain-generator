@@ -10,7 +10,7 @@ class NavigationTests(TestCase):
     def test_home_links_to_library_and_admin(self):
         response = self.client.get(reverse("library:home"))
         self.assertContains(response, reverse("library:catalog"))
-        self.assertContains(response, reverse("library:admin_collections"))
+        self.assertContains(response, reverse("library:admin_groups"))
         self.assertContains(response, "В планах")
 
     def test_admin_sections_open_and_show_records(self):

@@ -25,8 +25,8 @@ TILE_FILTER_TABS = ("all", "tiles")
 NO_COLLECTION = "none"
 
 ADMIN_SECTIONS = [
-    ("library:admin_collections", "Коллекции"),
     ("library:admin_groups", "Технические группы"),
+    ("library:admin_collections", "Коллекции"),
     ("library:admin_tags", "Теги"),
     ("library:admin_users", "Пользователи"),
 ]
