@@ -1,0 +1,103 @@
+<div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="false">
+  {% include "library/_admin_error.html" %}
+  <form method="post" class="create">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_group">
+    <input type="text" name="name" required maxlength="200" placeholder="Название новой группы тегов" aria-label="Название новой группы тегов"{% if mode == "create_group" %} value="{{ draft.name }}"{% endif %}>
+    <button class="primary">＋ Добавить группу</button>
+  </form>
+  <p class="muted summary">{% if tag_groups %}Групп тегов: {{ tag_groups|length }}{% else %}Групп тегов пока нет.{% endif %}</p>
+  <div class="grid wide">
+    {% for tag_group in tag_groups %}
+    <article class="card info">
+      {% if mode == "edit_group" and mode_id == tag_group.id %}
+      {% with d=draft|default:tag_group %}
+      <form method="post" class="edit">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_group">
+        <input type="hidden" name="id" value="{{ tag_group.id }}">
+        <label>Название группы <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
+        <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+      </form>
+      {% endwith %}
+      {% else %}
+      <b>{{ tag_group.name }}</b>
+      {% if mode == "delete_group" and mode_id == tag_group.id %}
+        {% if tag_group.tags.all %}
+        <p>Удалить можно только пустую группу. Сначала удалите её теги или перенесите их в другие группы. Тегов: {{ tag_group.tags.all|length }}.</p>
+        <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+        {% else %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete_group">
+          <input type="hidden" name="id" value="{{ tag_group.id }}">
+          <p>Удалить пустую группу тегов?</p>
+          <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+        </form>
+        {% endif %}
+      {% else %}
+      <div class="actions">
+        <a href="?mode=edit_group&amp;id={{ tag_group.id }}">Переименовать</a>
+        <a href="?mode=delete_group&amp;id={{ tag_group.id }}">Удалить группу</a>
+      </div>
+      {% endif %}
+      {% endif %}
+
+      <ul class="tags">
+        {% for tag in tag_group.tags.all %}
+        <li>
+          {% if mode == "edit_tag" and mode_id == tag.id %}
+          {% with d=draft|default:tag %}
+          <form method="post" class="edit">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_tag">
+            <input type="hidden" name="id" value="{{ tag.id }}">
+            <label>Название тега <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
+            <label>Группа
+              <select name="group_id" required>
+                {% for option in tag_groups %}
+                <option value="{{ option.id }}"{% if d.group_id|stringformat:"s" == option.id|stringformat:"s" %} selected{% endif %}>{{ option.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+          </form>
+          {% endwith %}
+          {% else %}
+          <span class="chip">{{ tag.name }}</span>
+          <small>ресурсов: {{ tag.resource_count }}</small>
+          {% if mode == "delete_tag" and mode_id == tag.id %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_tag">
+            <input type="hidden" name="id" value="{{ tag.id }}">
+            <p>Удалить тег? Связанных ресурсов: {{ tag.resource_count }}. Тег будет снят с них, сами ресурсы и их остальные теги сохранятся.</p>
+            <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+          </form>
+          {% elif mode == "view_tag" and mode_id == tag.id %}
+            {% include "library/_admin_related.html" with empty="Тег не назначен ни одному ресурсу." %}
+            <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+          {% else %}
+          <span class="actions inline">
+            <a href="?mode=view_tag&amp;id={{ tag.id }}">Просмотреть</a>
+            <a href="?mode=edit_tag&amp;id={{ tag.id }}">Изменить</a>
+            <a href="?mode=delete_tag&amp;id={{ tag.id }}">Удалить</a>
+          </span>
+          {% endif %}
+          {% endif %}
+        </li>
+        {% empty %}
+        <li><small>Тегов нет</small></li>
+        {% endfor %}
+      </ul>
+      <form method="post" class="create compact">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_tag">
+        <input type="hidden" name="id" value="{{ tag_group.id }}">
+        <input type="text" name="name" required maxlength="200" placeholder="Новый тег" aria-label="Новый тег в группе {{ tag_group.name }}"{% if mode == "create_tag" and mode_id == tag_group.id %} value="{{ draft.name }}"{% endif %}>
+        <button>＋ Добавить</button>
+      </form>
+    </article>
+    {% endfor %}
+  </div>
+</div>

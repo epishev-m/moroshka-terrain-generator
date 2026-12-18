@@ -1,0 +1,57 @@
+<div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="false">
+  {% include "library/_admin_error.html" %}
+  <form method="post" class="create">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create">
+    <input type="text" name="name" required maxlength="200" placeholder="Название новой группы" aria-label="Название новой группы"{% if mode == "create" %} value="{{ draft.name }}"{% endif %}>
+    <input type="text" name="description" placeholder="Описание" aria-label="Описание"{% if mode == "create" %} value="{{ draft.description }}"{% endif %}>
+    <button class="primary">＋ Добавить</button>
+  </form>
+  <p class="muted summary">{% if groups %}Справочник · {{ groups|length }}{% else %}Технических групп пока нет.{% endif %}</p>
+  <div class="grid">
+    {% for group in groups %}
+    <article class="card info">
+      {% if mode == "edit" and mode_id == group.id %}
+      {% with d=draft|default:group %}
+      <form method="post" class="edit">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update">
+        <input type="hidden" name="id" value="{{ group.id }}">
+        <label>Название <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
+        <label>Описание <textarea name="description" rows="3">{{ d.description }}</textarea></label>
+        <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+      </form>
+      {% endwith %}
+      {% else %}
+      <b>{{ group.name }}</b>
+      <small>коллекций: {{ group.collection_count }} · плиток: {{ group.tile_count }}</small>
+      {% if group.description %}<p>{{ group.description }}</p>{% endif %}
+      {% if mode == "delete" and mode_id == group.id %}
+        {% if related %}
+        <p>Удалить нельзя. Сначала удалите или перенесите:</p>
+        {% include "library/_admin_related.html" %}
+        <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+        {% else %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete">
+          <input type="hidden" name="id" value="{{ group.id }}">
+          <p>Удалить группу? Связанных коллекций и плиток нет.</p>
+          <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+        </form>
+        {% endif %}
+      {% elif mode == "view" and mode_id == group.id %}
+        {% include "library/_admin_related.html" with empty="Связанных коллекций и плиток нет." %}
+        <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+      {% else %}
+      <div class="actions">
+        <a href="?mode=view&amp;id={{ group.id }}">Просмотреть</a>
+        <a href="?mode=edit&amp;id={{ group.id }}">Изменить</a>
+        <a href="?mode=delete&amp;id={{ group.id }}">Удалить</a>
+      </div>
+      {% endif %}
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</div>

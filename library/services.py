@@ -1,7 +1,6 @@
-"""Правила библиотеки для справочников: технические группы, коллекции, теги.
+"""Правила из docs/library.md, «Правила библиотеки».
 
-Требования — docs/library.md, «Правила библиотеки». Каждая функция выполняется
-в транзакции. При нарушении правила она бросает LibraryError и ничего не меняет.
+При нарушении правила функция бросает LibraryError и ничего не меняет.
 Если записи с переданным идентификатором нет, наружу уходит DoesNotExist модели.
 """
 
@@ -13,7 +12,7 @@ NAME_MAX_LENGTH = NamedModel._meta.get_field("name").max_length
 
 
 class LibraryError(Exception):
-    """Нарушено правило библиотеки. Текст сообщения показываем пользователю."""
+    """Текст сообщения показываем пользователю как есть."""
 
     def __init__(self, message, dependencies=()):
         super().__init__(message)
@@ -42,9 +41,6 @@ def _chosen(model, pk, message):
         raise LibraryError(message) from None
 
 
-# Технические группы
-
-
 @transaction.atomic
 def create_technical_group(name, description=""):
     return TechnicalGroup.objects.create(name=_clean_name(name), description=description.strip())
@@ -60,7 +56,6 @@ def update_technical_group(group_id, name, description=""):
 
 
 def technical_group_dependencies(group_id):
-    """Коллекции и плитки, которые не дают удалить группу."""
     collections = Collection.objects.filter(technical_group_id=group_id)
     tiles = Resource.objects.filter(technical_group_id=group_id)
     return [f"Коллекция «{c.name}»" for c in collections] + [f"Плитка «{t.name}»" for t in tiles]
@@ -76,9 +71,6 @@ def delete_technical_group(group_id):
             dependencies,
         )
     group.delete()
-
-
-# Коллекции
 
 
 @transaction.atomic
@@ -109,11 +101,7 @@ def update_collection(collection_id, name, technical_group_id, description=""):
 
 @transaction.atomic
 def delete_collection(collection_id):
-    """Удалить коллекцию вместе со связями. Плитки остаются в библиотеке."""
     _locked(Collection, collection_id).delete()
-
-
-# Группы тегов и теги
 
 
 @transaction.atomic
@@ -157,10 +145,6 @@ def create_tag(name, group_id):
 
 @transaction.atomic
 def update_tag(tag_id, name, group_id):
-    """Переименовать тег и при необходимости перенести его в другую группу.
-
-    Идентификатор и связи с ресурсами сохраняются. Объединения тегов нет.
-    """
     tag = _locked(Tag, tag_id)
     group = _chosen(TagGroup, group_id, "Выберите группу тегов.")
     name = _clean_name(name)
@@ -179,5 +163,4 @@ def update_tag(tag_id, name, group_id):
 
 @transaction.atomic
 def delete_tag(tag_id):
-    """Удалить тег и снять его со всех ресурсов. Ресурсы и их остальные теги остаются."""
     _locked(Tag, tag_id).delete()

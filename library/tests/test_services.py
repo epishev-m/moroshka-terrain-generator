@@ -1,5 +1,3 @@
-"""Правила справочников. Сценарии приёмки — docs/library.md."""
-
 from django.test import TestCase
 
 from library import services

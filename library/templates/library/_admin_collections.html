@@ -1,0 +1,69 @@
+<div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="false">
+  {% include "library/_admin_error.html" %}
+  {% if groups %}
+  <form method="post" class="create">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create">
+    <input type="text" name="name" required maxlength="200" placeholder="Название новой коллекции" aria-label="Название новой коллекции"{% if mode == "create" %} value="{{ draft.name }}"{% endif %}>
+    <select name="technical_group_id" required aria-label="Техническая группа">
+      <option value="">Техническая группа…</option>
+      {% for group in groups %}
+      <option value="{{ group.id }}"{% if mode == "create" and draft.technical_group_id == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="description" placeholder="Описание" aria-label="Описание"{% if mode == "create" %} value="{{ draft.description }}"{% endif %}>
+    <button class="primary">＋ Добавить</button>
+  </form>
+  {% else %}
+  <p class="muted summary">Коллекция принадлежит технической группе. Сначала <a class="link" href="{% url 'library:admin_groups' %}" hx-boost="false">создайте группу</a>.</p>
+  {% endif %}
+  <p class="muted summary">{% if collections %}Справочник · {{ collections|length }}{% else %}Коллекций пока нет.{% endif %}</p>
+  <div class="grid">
+    {% for collection in collections %}
+    <article class="card info">
+      {% if mode == "edit" and mode_id == collection.id %}
+      {% with d=draft|default:collection %}
+      <form method="post" class="edit">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update">
+        <input type="hidden" name="id" value="{{ collection.id }}">
+        <label>Название <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
+        <label>Техническая группа
+          <select name="technical_group_id" required>
+            {% for group in groups %}
+            <option value="{{ group.id }}"{% if d.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% if collection.tile_count %}<small>Перенос в другую группу доступен только для пустой коллекции.</small>{% endif %}
+        <label>Описание <textarea name="description" rows="3">{{ d.description }}</textarea></label>
+        <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+      </form>
+      {% endwith %}
+      {% else %}
+      <b>{{ collection.name }}</b>
+      <small>{{ collection.technical_group.name }} · плиток: {{ collection.tile_count }}</small>
+      {% if collection.description %}<p>{{ collection.description }}</p>{% endif %}
+      {% if mode == "delete" and mode_id == collection.id %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete">
+        <input type="hidden" name="id" value="{{ collection.id }}">
+        <p>Удалить коллекцию? Плиток в ней: {{ collection.tile_count }}. Они останутся в библиотеке и в других коллекциях.</p>
+        <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+      </form>
+      {% elif mode == "view" and mode_id == collection.id %}
+        {% include "library/_admin_related.html" with empty="В коллекции нет плиток." %}
+        <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+      {% else %}
+      <div class="actions">
+        <a href="?mode=view&amp;id={{ collection.id }}">Просмотреть</a>
+        <a href="?mode=edit&amp;id={{ collection.id }}">Изменить</a>
+        <a href="?mode=delete&amp;id={{ collection.id }}">Удалить</a>
+      </div>
+      {% endif %}
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</div>
