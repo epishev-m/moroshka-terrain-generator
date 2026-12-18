@@ -1,0 +1,35 @@
+{% extends "library/base.html" %}
+{% load static %}
+{% block head %}
+<script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
+<script type="module" src="{% static 'library/import.js' %}"></script>
+{% endblock %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+    <div class="row"><h1>Импорт STL</h1><a class="button" href="{% url 'library:catalog' %}">← В каталог</a></div>
+    <div class="split">
+      <form id="import-form" class="edit" method="post" enctype="multipart/form-data"
+            hx-post="{% url 'library:resource_import' %}" hx-target="#import-details" hx-encoding="multipart/form-data">
+        {% csrf_token %}
+        <label>Тип ресурса
+          <select name="kind" id="import-kind">
+            {% for value, label in kinds %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Файл STL
+          <input type="file" name="stl" id="import-stl" accept=".stl" required
+                 hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
+        </label>
+        <input type="file" name="preview" id="import-preview" hidden>
+        <p class="muted htmx-indicator">Проверяем файл…</p>
+        <div id="import-details"></div>
+      </form>
+      <div>
+        <div id="import-viewer" class="viewer"></div>
+        <p class="muted" id="import-viewer-status">Модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}

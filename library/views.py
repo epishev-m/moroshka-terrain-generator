@@ -1,7 +1,13 @@
+from pathlib import PurePath
+
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, Prefetch
-from django.http import Http404, HttpResponseBadRequest
-from django.shortcuts import redirect, render
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+
+import geometry
 
 from . import services
 from .models import Collection, Resource, Tag, TagGroup, TechnicalGroup
@@ -38,6 +44,98 @@ def catalog(request):
             resources = resources.filter(kind=TAB_KINDS[tab])
         context["resources"] = resources
     return render(request, "library/catalog.html", context)
+
+
+def _uploaded_stl(request):
+    upload = request.FILES.get("stl")
+    if upload is None:
+        raise LibraryError("Выберите файл STL.")
+    return upload.name, upload.read()
+
+
+def _import_details(request, check=None, error=None, name=None):
+    """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
+    post = request.POST
+    context = {"check": check, "error": error, "values": post}
+    if check:
+        context.update(
+            name=post.get("name", "") if name is None else name,
+            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+            tag_groups=TagGroup.objects.prefetch_related("tags"),
+            groups=TechnicalGroup.objects.prefetch_related("collections"),
+            chosen_tags=set(post.getlist("tags")),
+            chosen_collections=set(post.getlist("collections")),
+        )
+    return render(request, "library/_import_details.html", context)
+
+
+@require_POST
+def resource_import_check(request):
+    try:
+        file_name, stl_bytes = _uploaded_stl(request)
+        check = services.check_stl(stl_bytes)
+    except LibraryError as error:
+        return _import_details(request, error=error)
+    return _import_details(request, check, name=PurePath(file_name).stem)
+
+
+def resource_import(request):
+    """Импорт идёт через HTMX: файл остаётся в поле формы, пока сервер отвечает частями."""
+    if request.method != "POST":
+        kind = request.GET.get("kind")
+        if kind not in Resource.Kind.values:
+            kind = Resource.Kind.TILE
+        context = {"kinds": Resource.Kind.choices, "kind": kind, "crumb": "Библиотека"}
+        return render(request, "library/import.html", context)
+    try:
+        file_name, stl_bytes = _uploaded_stl(request)
+        check = services.check_stl(stl_bytes)
+    except LibraryError as error:
+        return _import_details(request, error=error)
+    post = request.POST
+    preview = request.FILES.get("preview")
+    try:
+        resource = services.import_resource(
+            check,
+            kind=post.get("kind"),
+            stl_name=file_name,
+            preview_png=preview.read() if preview else b"",
+            name=post.get("name"),
+            description=post.get("description", ""),
+            tag_ids=post.getlist("tags"),
+            technical_group_id=post.get("technical_group_id"),
+            collection_ids=post.getlist("collections"),
+            is_template=post.get("is_template") == "1",
+            allow_duplicate=post.get("allow_duplicate") == "1",
+        )
+    except LibraryError as error:
+        return _import_details(request, check, error)
+    response = HttpResponse()
+    response["HX-Redirect"] = reverse("library:resource_detail", args=[resource.pk])
+    return response
+
+
+def resource_detail(request, pk):
+    resource = get_object_or_404(
+        Resource.objects.select_related("technical_group").prefetch_related("tags__group", "collections"),
+        pk=pk,
+    )
+    return render(request, "library/resource.html", {"resource": resource, "crumb": "Библиотека"})
+
+
+def resource_preview(request, pk):
+    resource = get_object_or_404(Resource, pk=pk)
+    return FileResponse(resource.preview.open("rb"), content_type="image/png")
+
+
+def resource_download(request, pk):
+    resource = get_object_or_404(Resource, pk=pk)
+    return FileResponse(
+        resource.stl.open("rb"),
+        as_attachment=True,
+        filename=resource.stl_original_name,
+        content_type="model/stl",
+    )
 
 
 def _int(value):

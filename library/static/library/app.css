@@ -195,3 +195,60 @@ textarea {
 .tags { list-style: none; margin: 0; padding: 0; }
 .tags li { padding: 7px 0; border-top: 1px solid #eef1ed; }
 .tags li:first-child { border-top: 0; }
+
+/* Импорт и карточка ресурса */
+a.button { border: 1px solid #dce1db; border-radius: 9px; padding: 11px 14px; background: white; }
+a.button:hover { border-color: #6c9982; }
+a.button.primary { background: #22664e; border-color: transparent; }
+button:disabled { opacity: .5; cursor: default; }
+a.card { display: block; }
+.art img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.art.large { height: auto; aspect-ratio: 48 / 37; border-radius: 14px; }
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 28px;
+  margin-top: 22px;
+  align-items: start;
+}
+.viewer {
+  aspect-ratio: 48 / 37;
+  border-radius: 14px;
+  overflow: hidden;
+  background: radial-gradient(#d5d9d4 .85px, transparent 1px) 0 0 / 14px 14px, #eaede8;
+}
+.viewer canvas { display: block; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0 0 16px; }
+.facts dt { color: #61736b; }
+.facts dd { margin: 0; }
+.warnings {
+  margin: 0 0 12px;
+  padding: 12px 16px 12px 34px;
+  border-radius: 9px;
+  background: #fff4dc;
+  border: 1px solid #ecd192;
+  line-height: 1.6;
+}
+.alert.notice { background: #fff4dc; border-color: #ecd192; color: inherit; margin: 0 0 16px; }
+.alert.notice p { margin: 0 0 6px; }
+.alert.notice ul { margin: 0 0 6px; padding-left: 20px; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.choices { margin-bottom: 14px; }
+.choices > span { display: block; font-size: 13px; color: #61736b; margin-bottom: 6px; }
+.edit label.check, label.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 16px 8px 0;
+  font-size: 15px;
+  color: inherit;
+  cursor: pointer;
+}
+.edit label.check input { display: inline-block; width: 17px; height: 17px; margin: 0; accent-color: #22664e; }
+.choices small { display: block; }
+.edit .alert { margin: 0 0 16px; }
+.content h2 { font-size: 19px; margin: 24px 0 10px; }
+
+@media (max-width: 850px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+}

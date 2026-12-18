@@ -2,7 +2,10 @@
 {% block body %}
 <main class="workspace">
   <section class="content">
-    <div class="row"><h1>Каталог</h1></div>
+    <div class="row">
+      <h1>Каталог</h1>
+      {% if tab != "effects" %}<a class="button primary" href="{% url 'library:resource_import' %}{% if tab == "elements" %}?kind=element{% endif %}">＋ Импорт STL</a>{% endif %}
+    </div>
     <nav class="tabs" aria-label="Тип ресурса">
       {% for key, label in tabs %}
       <a href="{% url 'library:catalog' %}?type={{ key }}"{% if key == tab %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
@@ -16,14 +19,17 @@
     </p>
     <div class="grid">
       {% for resource in resources %}
-      <article class="card">
-        <div class="art">{% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}</div>
+      <a class="card" href="{% url 'library:resource_detail' resource.pk %}">
+        <div class="art">
+          <img src="{% url 'library:resource_preview' resource.pk %}" alt="" loading="lazy">
+          {% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}
+        </div>
         <div class="info">
           <small>{{ resource.get_kind_display }}{% if resource.is_tile %} · 1×1{% endif %}</small>
           <b>{{ resource.name }}</b>
           {% for tag in resource.tags.all %}<span class="chip">{{ tag.name }}</span>{% endfor %}
         </div>
-      </article>
+      </a>
       {% endfor %}
     </div>
     {% endif %}

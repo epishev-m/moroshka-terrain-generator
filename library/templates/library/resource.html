@@ -1,0 +1,35 @@
+{% extends "library/base.html" %}
+{% load library_format %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+    <div class="row"><h1>{{ resource.name }}</h1><a class="button" href="{% url 'library:catalog' %}">← В каталог</a></div>
+    <div class="split">
+      <div>
+        <dl class="facts">
+          <dt>Тип</dt><dd>{{ resource.get_kind_display }}{% if resource.is_tile %} · 1×1{% endif %}{% if resource.is_template %} · шаблон{% endif %}</dd>
+          <dt>ID</dt><dd>{{ resource.pk }}</dd>
+          <dt>Габариты</dt><dd>{{ resource.size_x_mm|mm }} × {{ resource.size_y_mm|mm }} × {{ resource.size_z_mm|mm }} мм</dd>
+          {% if resource.geometry_report.triangle_count %}<dt>Треугольников</dt><dd>{{ resource.geometry_report.triangle_count }}</dd>{% endif %}
+          {% if resource.is_tile %}
+          <dt>Техническая группа</dt><dd>{{ resource.technical_group.name }}</dd>
+          <dt>Форма клетки</dt><dd>{{ resource.get_cell_shape_display }}</dd>
+          <dt>Коллекции</dt><dd>{% for collection in resource.collections.all %}<span class="chip">{{ collection.name }}</span>{% empty %}Без коллекции{% endfor %}</dd>
+          {% endif %}
+          <dt>Теги</dt><dd>{% for tag in resource.tags.all %}<span class="chip">{{ tag.group.name }}: {{ tag.name }}</span>{% empty %}Нет{% endfor %}</dd>
+          <dt>Файл</dt><dd><a class="link" href="{% url 'library:resource_download' resource.pk %}">{{ resource.stl_original_name }}</a></dd>
+        </dl>
+        {% if resource.description %}<p>{{ resource.description }}</p>{% endif %}
+        <h2>Проверка геометрии</h2>
+        {% if resource.geometry_warnings %}
+        <ul class="warnings">{% for warning in resource.geometry_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+        {% else %}
+        <p class="muted">Замечаний нет.</p>
+        {% endif %}
+        <p class="muted">Габариты измерены по файлу, единицы считаем миллиметрами. Проверки CAD не подтверждают физическую посадку деталей.</p>
+      </div>
+      <div class="art large"><img src="{% url 'library:resource_preview' resource.pk %}" alt="Превью «{{ resource.name }}»"></div>
+    </div>
+  </section>
+</main>
+{% endblock %}

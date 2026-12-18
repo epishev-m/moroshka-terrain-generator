@@ -9,6 +9,8 @@ from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models import Q
 
+import geometry
+
 
 def normalize_name(name):
     """Привести название к виду для поиска и проверки уникальности.
@@ -165,3 +167,7 @@ class Resource(NamedModel):
     @property
     def is_tile(self):
         return self.kind == self.Kind.TILE
+
+    @property
+    def geometry_warnings(self):
+        return [geometry.warning_text(**w) for w in self.geometry_report.get("warnings", [])]

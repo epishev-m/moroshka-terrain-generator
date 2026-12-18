@@ -4,7 +4,14 @@
 Если записи с переданным идентификатором нет, наружу уходит DoesNotExist модели.
 """
 
+import hashlib
+import os
+from dataclasses import dataclass
+
+from django.core.files.base import ContentFile
 from django.db import transaction
+
+import geometry
 
 from .models import Collection, NamedModel, Resource, Tag, TagGroup, TechnicalGroup, normalize_name
 
@@ -164,3 +171,127 @@ def update_tag(tag_id, name, group_id):
 @transaction.atomic
 def delete_tag(tag_id):
     _locked(Tag, tag_id).delete()
+
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PREVIEW_MAX_BYTES = 5 * 1024 * 1024
+
+
+class DuplicateSTL(LibraryError):
+    def __init__(self):
+        super().__init__(
+            "Такой STL уже есть в библиотеке. Откройте существующий ресурс "
+            "или подтвердите импорт отдельного ресурса."
+        )
+
+
+@dataclass
+class STLCheck:
+    """Проверенный файл, который ещё не сохранён. Его принимает import_resource."""
+
+    stl_bytes: bytes
+    sha256: str
+    report: geometry.Report
+    duplicates: list
+
+
+def _find_duplicates(sha256):
+    return list(Resource.objects.filter(stl_sha256=sha256).order_by("id"))
+
+
+def check_stl(stl_bytes):
+    try:
+        report = geometry.analyze(stl_bytes)
+    except geometry.GeometryError as error:
+        raise LibraryError(error.message) from None
+    sha256 = hashlib.sha256(stl_bytes).hexdigest()
+    return STLCheck(stl_bytes, sha256, report, _find_duplicates(sha256))
+
+
+def _chosen_many(model, pks, message):
+    try:
+        pks = {int(pk) for pk in pks}
+    except (TypeError, ValueError):
+        raise LibraryError(message) from None
+    found = list(model.objects.filter(pk__in=pks))
+    if len(found) != len(pks):
+        raise LibraryError(message)
+    return found
+
+
+def import_resource(
+    check,
+    *,
+    kind,
+    stl_name,
+    preview_png,
+    name,
+    description="",
+    tag_ids=(),
+    technical_group_id=None,
+    collection_ids=(),
+    is_template=False,
+    allow_duplicate=False,
+):
+    """Создать ресурс из проверенного STL.
+
+    Превью рисует браузер, без него ресурс не сохраняем. У элемента поля плитки
+    (группа, коллекции, шаблон) молча отбрасываются: форма импорта общая, и
+    скрытые поля могут прийти с прежними значениями.
+    """
+    if kind not in Resource.Kind.values:
+        raise LibraryError("Выберите тип ресурса.")
+    if not preview_png.startswith(PNG_SIGNATURE) or len(preview_png) > PREVIEW_MAX_BYTES:
+        raise LibraryError(
+            "Превью не получено. Дождитесь появления модели в окне просмотра "
+            "и повторите сохранение."
+        )
+    size_x, size_y, size_z = check.report.size_mm
+    resource = Resource(
+        kind=kind,
+        name=_clean_name(name),
+        description=description.strip(),
+        stl_original_name=os.path.basename(stl_name.replace("\\", "/"))[:255] or "model.stl",
+        stl_sha256=check.sha256,
+        size_x_mm=size_x,
+        size_y_mm=size_y,
+        size_z_mm=size_z,
+        geometry_report=check.report.to_dict(),
+    )
+    saved_files = []
+    try:
+        with transaction.atomic():
+            check.duplicates = _find_duplicates(check.sha256)
+            if check.duplicates and not allow_duplicate:
+                raise DuplicateSTL()
+            tags = _chosen_many(Tag, tag_ids, "Выбранный тег не найден. Выберите файл заново.")
+            collections = []
+            if resource.is_tile:
+                group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
+                collections = _chosen_many(
+                    Collection, collection_ids, "Выбранная коллекция не найдена. Выберите файл заново."
+                )
+                for collection in collections:
+                    if collection.technical_group_id != group.pk:
+                        raise LibraryError(
+                            f"Коллекция «{collection.name}» относится к другой технической группе."
+                        )
+                resource.technical_group = group
+                resource.cell_shape = Resource.CellShape.RECTANGLE
+                resource.is_template = bool(is_template)
+
+            for field, extension, content in (
+                (resource.stl, "stl", check.stl_bytes),
+                (resource.preview, "png", preview_png),
+            ):
+                # Хранилище добавляет суффикс, если имя занято, поэтому у дубликата свой файл.
+                field.save(f"{check.sha256}.{extension}", ContentFile(content), save=False)
+                saved_files.append(field)
+            resource.save()
+            resource.tags.set(tags)
+            resource.collections.set(collections)
+    except BaseException:
+        for field in saved_files:
+            field.storage.delete(field.name)
+        raise
+    return resource
