@@ -12,7 +12,7 @@ import geometry
 
 from . import services
 from .models import Collection, Resource, Tag, TagGroup, TechnicalGroup
-from .services import LibraryError
+from .services import DuplicateSTL, LibraryError
 
 CATALOG_TABS = [
     ("all", "Все"),
@@ -152,6 +152,24 @@ def resource_import_check(request):
     return _import_details(request, check, name=PurePath(file_name).stem)
 
 
+def _import_from_request(request, check, file_name, name):
+    post = request.POST
+    preview = request.FILES.get("preview")
+    return services.import_resource(
+        check,
+        kind=post.get("kind"),
+        stl_name=file_name,
+        preview_png=preview.read() if preview else b"",
+        name=name,
+        description=post.get("description", ""),
+        tag_ids=post.getlist("tags"),
+        technical_group_id=post.get("technical_group_id"),
+        collection_ids=post.getlist("collections"),
+        is_template=post.get("is_template") == "1",
+        allow_duplicate=post.get("allow_duplicate") == "1",
+    )
+
+
 def resource_import(request):
     """Импорт идёт через HTMX: файл остаётся в поле формы, пока сервер отвечает частями."""
     if request.method != "POST":
@@ -165,27 +183,44 @@ def resource_import(request):
         check = services.check_stl(stl_bytes)
     except LibraryError as error:
         return _import_details(request, error=error)
-    post = request.POST
-    preview = request.FILES.get("preview")
     try:
-        resource = services.import_resource(
-            check,
-            kind=post.get("kind"),
-            stl_name=file_name,
-            preview_png=preview.read() if preview else b"",
-            name=post.get("name"),
-            description=post.get("description", ""),
-            tag_ids=post.getlist("tags"),
-            technical_group_id=post.get("technical_group_id"),
-            collection_ids=post.getlist("collections"),
-            is_template=post.get("is_template") == "1",
-            allow_duplicate=post.get("allow_duplicate") == "1",
-        )
+        resource = _import_from_request(request, check, file_name, request.POST.get("name"))
     except LibraryError as error:
         return _import_details(request, check, error)
     response = HttpResponse()
     response["HX-Redirect"] = reverse("library:resource_detail", args=[resource.pk])
     return response
+
+
+def resource_import_batch(request):
+    """Общие свойства для нескольких файлов. Сами файлы браузер отправляет по одному."""
+    context = {
+        "batch": True,
+        "tag_groups": TagGroup.objects.prefetch_related("tags"),
+        "groups": TechnicalGroup.objects.prefetch_related("collections"),
+    }
+    return render(request, "library/_import_batch.html", context)
+
+
+@require_POST
+def resource_import_item(request):
+    """Один файл из нескольких. Ответ — итог для его строки в списке файлов."""
+    context = {}
+    check = None
+    try:
+        file_name, stl_bytes = _uploaded_stl(request)
+        check = services.check_stl(stl_bytes)
+        resource = _import_from_request(request, check, file_name, PurePath(file_name).stem)
+    except DuplicateSTL:
+        context["duplicates"] = check.duplicates
+    except LibraryError as error:
+        context["error"] = error
+    else:
+        context.update(
+            resource=resource,
+            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+        )
+    return render(request, "library/_import_item.html", context)
 
 
 def _edit_fields(resource, post=None):

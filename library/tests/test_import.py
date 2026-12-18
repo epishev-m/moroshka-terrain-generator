@@ -279,3 +279,78 @@ class ImportPageTests(MediaCase):
         download = self.client.get(reverse("library:resource_download", args=[tile.pk]))
         self.assertEqual(b"".join(download.streaming_content), stl)
         self.assertIn("attachment", download["Content-Disposition"])
+
+
+class BatchImportPageTests(MediaCase):
+    def setUp(self):
+        super().setUp()
+        self.group = services.create_technical_group("Стандарт")
+
+    def send(self, stl_bytes, file_name, preview=PNG, **fields):
+        data = {"kind": "tile", "technical_group_id": self.group.pk, **fields}
+        data["stl"] = SimpleUploadedFile(file_name, stl_bytes)
+        if preview:
+            data["preview"] = SimpleUploadedFile("preview.png", preview)
+        return self.client.post(reverse("library:resource_import_item"), data)
+
+    def test_import_page_offers_one_file_while_batch_is_switched_off(self):
+        page = self.client.get(reverse("library:resource_import"))
+        self.assertNotContains(page, "multiple")
+
+    def test_common_fields_have_no_name_and_description(self):
+        services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        response = self.client.get(reverse("library:resource_import_batch"))
+        self.assertContains(response, 'name="technical_group_id"')
+        self.assertContains(response, "Камень")
+        self.assertNotContains(response, 'name="name"')
+        self.assertNotContains(response, 'name="description"')
+
+    def test_each_file_becomes_a_resource_with_common_properties(self):
+        """Сценарий: три STL одной отправкой с общей группой, коллекцией и тегом."""
+        collection = services.create_collection("Катакомбы", self.group.pk)
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        originals = {f"Плита {size}.stl": box_stl(extents=(size, size, 5)) for size in (20, 30, 40)}
+
+        for file_name, stl in originals.items():
+            response = self.send(
+                stl, file_name, collections=[collection.pk], tags=[tag.pk], is_template="1"
+            )
+            tile = Resource.objects.get(name=file_name.removesuffix(".stl"))
+            self.assertContains(response, reverse("library:resource_detail", args=[tile.pk]))
+            with tile.stl.open("rb") as stored:
+                self.assertEqual(stored.read(), stl)
+            self.assertEqual(tile.technical_group, self.group)
+            self.assertEqual(list(tile.collections.all()), [collection])
+            self.assertEqual(list(tile.tags.all()), [tag])
+            self.assertTrue(tile.is_template)
+        self.assertEqual(Resource.objects.count(), 3)
+
+    def test_rejected_file_does_not_stop_the_others(self):
+        """Сценарий: среди файлов есть нечитаемый и файл с замечаниями."""
+        self.assertContains(self.send(b"not an stl", "broken.stl"), "не удалось прочитать")
+        self.assertContains(self.send(box_stl(), "no-preview.stl", preview=None), "Превью не получено")
+        self.assertFalse(Resource.objects.exists())
+
+        warned = self.send(problem_stl("open_surface"), "open.stl")
+        self.assertContains(warned, "Поверхность не замкнута")
+        self.send(box_stl(), "good.stl")
+        self.assertEqual(sorted(Resource.objects.values_list("name", flat=True)), ["good", "open"])
+
+    def test_duplicate_is_skipped_until_confirmed(self):
+        """Сценарий: файл уже есть в библиотеке или повторяется среди выбранных."""
+        self.send(box_stl(), "floor.stl")
+        first = Resource.objects.get()
+
+        skipped = self.send(box_stl(), "copy.stl")
+        self.assertContains(skipped, reverse("library:resource_detail", args=[first.pk]))
+        self.assertContains(skipped, "Импортировать отдельно")
+        self.assertEqual(Resource.objects.count(), 1)
+
+        self.send(box_stl(), "copy.stl", allow_duplicate="1")
+        self.assertEqual(sorted(Resource.objects.values_list("name", flat=True)), ["copy", "floor"])
+
+    def test_element_ignores_tile_fields(self):
+        self.send(box_stl(), "Люк.stl", kind="element", is_template="1")
+        element = Resource.objects.get()
+        self.assertEqual(element.kind, Resource.Kind.ELEMENT)
+        self.assertIsNone(element.technical_group)

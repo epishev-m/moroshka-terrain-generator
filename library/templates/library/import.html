@@ -19,6 +19,8 @@
         </label>
         <label>Файл STL
           <input type="file" name="stl" id="import-stl" accept=".stl" required
+                 data-batch-url="{% url 'library:resource_import_batch' %}"
+                 data-item-url="{% url 'library:resource_import_item' %}"
                  hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
         </label>
         <input type="file" name="preview" id="import-preview" hidden>

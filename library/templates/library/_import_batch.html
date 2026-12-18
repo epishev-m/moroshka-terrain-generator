@@ -1,0 +1,9 @@
+<p class="muted">Каждый файл станет отдельным ресурсом с названием по имени файла. Свойства ниже получат все файлы, название и описание можно поправить в карточке.</p>
+<fieldset id="batch-fields">
+{% include "library/_resource_fields.html" %}
+</fieldset>
+<ul id="batch-files" class="tags files"></ul>
+<div class="actions">
+  <button type="button" id="batch-start" class="primary">Импортировать</button>
+  <small id="batch-summary" role="status"></small>
+</div>

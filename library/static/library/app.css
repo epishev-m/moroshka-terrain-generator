@@ -360,6 +360,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .choices small { display: block; }
 .edit .alert { margin: 0 0 16px; }
 .content h2 { font-size: 19px; margin: 24px 0 10px; }
+.files { margin-bottom: 14px; }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 4px 16px; align-items: start; line-height: 1.5; }
+.files b { overflow-wrap: anywhere; }
+.files button { padding: 5px 10px; margin-left: 6px; }
+.files .warnings { margin: 6px 0 0; }
+.files .failed { color: var(--alert-text); }
 
 @media (max-width: 850px) {
   .split { grid-template-columns: minmax(0, 1fr); }

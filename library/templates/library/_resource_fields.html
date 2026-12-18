@@ -1,5 +1,7 @@
+{% if not batch %}
 <label>Название <input type="text" name="name" required maxlength="200" value="{{ name }}"></label>
 <label>Описание <textarea name="description" rows="3">{{ values.description }}</textarea></label>
+{% endif %}
 
 {% if not resource or resource.is_tile %}
 <fieldset data-tile-only>

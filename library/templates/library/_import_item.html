@@ -1,0 +1,10 @@
+{% if resource %}
+Сохранён: <a class="link" data-saved href="{% url 'library:resource_detail' resource.pk %}">{{ resource.name }}</a> · ID {{ resource.pk }}
+{% if warnings %}<ul class="warnings">{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+{% elif duplicates %}
+Пропущен. Файл с таким содержимым уже есть в библиотеке:
+{% for duplicate in duplicates %}<a class="link" href="{% url 'library:resource_detail' duplicate.pk %}">{{ duplicate.name }}</a> · ID {{ duplicate.pk }}{% if not forloop.last %}, {% endif %}{% endfor %}
+<button type="button" data-allow-duplicate>Импортировать отдельно</button>
+{% else %}
+<span class="failed" role="alert">Не сохранён. {{ error.message }}</span>
+{% endif %}

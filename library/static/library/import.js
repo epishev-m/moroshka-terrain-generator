@@ -1,7 +1,8 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
 
-// Скрипт обслуживает импорт и замену STL. На странице замены нет выбора типа и полей ресурса.
+// Скрипт обслуживает импорт и замену STL. На странице замены нет выбора типа,
+// полей ресурса и выбора нескольких файлов.
 
 const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
@@ -37,20 +38,132 @@ function sync() {
   }
 }
 
+// Несколько файлов: общие свойства задаются один раз, файлы уходят на сервер
+// по одному, каждый со своим превью. Сервер отвечает итогом для строки списка.
+let batchMode = false;
+let shown = null;
+let queue = Promise.resolve();
+
+function show(geometry) {
+  if (geometry) viewer.show(geometry);
+  else viewer.clear();
+  shown?.dispose();
+  shown = geometry;
+}
+
+function summarize() {
+  const rows = details.querySelectorAll("#batch-files li");
+  const saved = details.querySelectorAll("#batch-files [data-saved]").length;
+  details.querySelector("#batch-summary").textContent = `Сохранено ${saved} из ${rows.length}.`;
+}
+
+async function importFile(row, allowDuplicate) {
+  const current = generation;
+  const data = new FormData();
+  for (const [name, value] of row.common) data.append(name, value);
+  data.set("stl", row.file);
+  if (allowDuplicate) data.set("allow_duplicate", "1");
+  row.status.textContent = "Готовим превью…";
+  try {
+    const geometry = parseSTL(await row.file.arrayBuffer());
+    if (current === generation) show(geometry);
+    data.set("preview", await renderPreview(geometry), "preview.png");
+    if (current !== generation) geometry.dispose();
+  } catch (error) {
+    // Файл всё равно уходит на сервер: причину отказа назовёт он.
+    if (current === generation) show(null);
+  }
+  row.status.textContent = "Сохраняем…";
+  try {
+    const response = await fetch(fileInput.dataset.itemUrl, { method: "POST", body: data });
+    if (!response.ok) throw new Error(response.statusText);
+    row.status.innerHTML = await response.text();
+  } catch (error) {
+    row.status.textContent = "Не сохранён. Сервер не принял файл, выберите его заново.";
+  }
+  if (current === generation) summarize();
+}
+
+function enqueue(row, allowDuplicate) {
+  row.status.textContent = "В очереди…";
+  queue = queue.then(() => importFile(row, allowDuplicate));
+  return queue;
+}
+
+async function prepareBatch(files, current) {
+  details.innerHTML = "";
+  let fields;
+  try {
+    const response = await fetch(fileInput.dataset.batchUrl);
+    if (!response.ok) throw new Error(response.statusText);
+    fields = await response.text();
+  } catch (error) {
+    if (current === generation) status.textContent = "Не удалось загрузить форму. Выберите файлы заново.";
+    return;
+  }
+  if (current !== generation) return;
+  details.innerHTML = fields;
+  const list = details.querySelector("#batch-files");
+  const rows = files.map((file) => {
+    const item = document.createElement("li");
+    const name = document.createElement("b");
+    name.textContent = file.name;
+    const state = document.createElement("span");
+    state.textContent = "Ожидает";
+    item.append(name, state);
+    list.append(item);
+    return { file, status: state, item };
+  });
+  const start = details.querySelector("#batch-start");
+  start.textContent = `Импортировать файлы: ${files.length}`;
+  sync();
+
+  start.addEventListener("click", async () => {
+    const form = fileInput.form;
+    if (!form.reportValidity()) return;
+    const common = [...new FormData(form)].filter(([name]) => name !== "stl" && name !== "preview");
+    for (const row of rows) row.common = common;
+    start.hidden = true;
+    const locked = [fileInput, kind, details.querySelector("#batch-fields")];
+    for (const control of locked) control.disabled = true;
+    await Promise.all(rows.map((row) => enqueue(row, false)));
+    if (current !== generation) return;
+    fileInput.disabled = false;
+    kind.disabled = false;
+  });
+
+  list.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-allow-duplicate]");
+    if (!button) return;
+    enqueue(rows.find((row) => row.item.contains(button)), true);
+  });
+}
+
+// В режиме нескольких файлов HTMX не должен отправлять форму: ни на проверку, ни на сохранение.
+fileInput.form.addEventListener("htmx:beforeRequest", (event) => {
+  if (batchMode) event.preventDefault();
+});
+
 // Этот обработчик должен сработать раньше запроса HTMX на проверку файла,
 // чтобы к новому файлу не приложилось превью прежнего. Модуль выполняется
 // до DOMContentLoaded, а HTMX вешает свои обработчики после него.
 fileInput.addEventListener("change", async () => {
   const current = ++generation;
+  const files = [...fileInput.files];
+  batchMode = files.length > 1;
   setPreview(null);
-  viewer.clear();
+  show(null);
   status.textContent = "";
-  const file = fileInput.files[0];
+  if (batchMode) {
+    prepareBatch(files, current);
+    return;
+  }
+  const file = files[0];
   if (!file) return;
   try {
     const geometry = parseSTL(await file.arrayBuffer());
     if (current !== generation) return;
-    viewer.show(geometry);
+    show(geometry);
     const blob = await renderPreview(geometry);
     if (current === generation) setPreview(blob);
   } catch (error) {
