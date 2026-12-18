@@ -1,0 +1,10 @@
+[project]
+name = "terrainflow"
+version = "0.2.0"
+description = "Локальная библиотека 3D-моделей террейна"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "django>=6.0,<6.1",
+    "waitress>=3.0.2",
+    "whitenoise>=6.12.0",
+]
