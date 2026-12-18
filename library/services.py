@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Q
 
 import geometry
 
@@ -295,3 +296,40 @@ def import_resource(
             field.storage.delete(field.name)
         raise
     return resource
+
+
+def find_resources(
+    *,
+    kind=None,
+    query="",
+    technical_group_ids=(),
+    collection_ids=(),
+    without_collection=False,
+    tag_ids=(),
+    templates_only=False,
+):
+    """Выдача каталога по правилам фильтров из docs/library.md, «Навигация».
+
+    Техническая группа ограничивает только плитки. Коллекции и признак шаблона
+    есть только у плиток, поэтому с ними элементы в выдачу не попадают.
+    """
+    resources = Resource.objects.all()
+    if kind:
+        resources = resources.filter(kind=kind)
+    needle = normalize_name(query or "")
+    if needle:
+        resources = resources.filter(name_normalized__contains=needle)
+    if technical_group_ids:
+        resources = resources.filter(
+            Q(kind=Resource.Kind.ELEMENT) | Q(technical_group_id__in=technical_group_ids)
+        )
+    if collection_ids or without_collection:
+        in_collections = Q(collections__in=collection_ids)
+        if without_collection:
+            in_collections |= Q(collections__isnull=True)
+        resources = resources.filter(in_collections, kind=Resource.Kind.TILE)
+    if templates_only:
+        resources = resources.filter(is_template=True)
+    if tag_ids:
+        resources = resources.filter(tags__in=tag_ids)
+    return resources.distinct()

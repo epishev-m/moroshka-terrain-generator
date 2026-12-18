@@ -252,3 +252,36 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-width: 850px) {
   .split { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Каталог: панель фильтров и поиск */
+.workspace.catalog { display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+.filters { background: #193c34; color: #dcece3; padding: 34px 20px; }
+.filters h2 { margin: 4px 0 26px; font-size: 21px; }
+.filters details { border-top: 1px solid #416158; padding: 6px 0; }
+.filters summary { cursor: pointer; padding: 11px 0; font-weight: bold; }
+.filters output { float: right; color: #c3efad; }
+.filters label { display: flex; gap: 8px; padding: 7px 0; cursor: pointer; }
+.filters label:hover { color: #c3efad; }
+.filters label.templates { border-top: 1px solid #416158; padding-top: 17px; }
+.filters input[type=checkbox] { accent-color: #72bb87; width: 17px; height: 17px; margin: 0; flex: none; }
+.filters small { display: block; color: #9ebcaf; margin: 8px 0 2px; }
+.filters a.button, .filters button {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  text-align: center;
+  background: none;
+  color: inherit;
+  border: 1px solid #71948b;
+}
+.filters a.button:hover, .filters button:hover { background: #285247; border-color: #71948b; }
+.tools { display: flex; margin: 22px 0 16px; }
+.tools input { flex: 1; min-width: 150px; cursor: text; }
+.tools + #results .summary { margin-top: 0; }
+
+@media (max-width: 850px) {
+  .workspace.catalog { display: block; }
+  .filters { padding: 16px; }
+  .filters h2 { margin: 0 0 10px; }
+  .filters label { display: inline-flex; margin-right: 14px; }
+}

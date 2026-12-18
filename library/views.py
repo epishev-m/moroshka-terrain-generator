@@ -2,9 +2,10 @@ from pathlib import PurePath
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, Prefetch
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.cache import patch_vary_headers
 from django.views.decorators.http import require_POST
 
 import geometry
@@ -20,6 +21,8 @@ CATALOG_TABS = [
     ("effects", "Эффекты"),
 ]
 TAB_KINDS = {"tiles": Resource.Kind.TILE, "elements": Resource.Kind.ELEMENT}
+TILE_FILTER_TABS = ("all", "tiles")
+NO_COLLECTION = "none"
 
 ADMIN_SECTIONS = [
     ("library:admin_collections", "Коллекции"),
@@ -33,17 +36,87 @@ def home(request):
     return render(request, "library/home.html")
 
 
+def _ids(values):
+    return sorted({int(value) for value in values if value.isdecimal()})
+
+
 def catalog(request):
-    tab = request.GET.get("type", "all")
+    """Состояние каталога целиком лежит в адресе: вкладка, поиск и отметки фильтров."""
+    params = request.GET
+    tab = params.get("type", "all")
     if tab not in dict(CATALOG_TABS):
         tab = "all"
-    context = {"tabs": CATALOG_TABS, "tab": tab, "crumb": "Библиотека"}
+    query = params.get("q", "").strip()
+    group_ids = _ids(params.getlist("group"))
+    tag_ids = _ids(params.getlist("tag"))
+    # Коллекции и шаблоны относятся к плиткам: на остальных вкладках их нет в панели и в ссылках.
+    tile_filters = tab in TILE_FILTER_TABS
+    collection_ids = _ids(params.getlist("collection")) if tile_filters else []
+    without_collection = tile_filters and NO_COLLECTION in params.getlist("collection")
+    templates_only = tile_filters and params.get("templates") == "1"
+
+    kept = QueryDict(mutable=True)
+    if query:
+        kept["q"] = query
+    kept.setlist("group", group_ids)
+    kept.setlist("tag", tag_ids)
+    tile_kept = QueryDict(mutable=True)
+    tile_kept.setlist("collection", [*collection_ids, *([NO_COLLECTION] if without_collection else [])])
+    if templates_only:
+        tile_kept["templates"] = "1"
+    tabs = []
+    for key, label in CATALOG_TABS:
+        link = QueryDict(mutable=True)
+        link["type"] = key
+        link.update(kept)
+        if key in TILE_FILTER_TABS:
+            link.update(tile_kept)
+        tabs.append((key, label, f"{request.path}?{link.urlencode()}"))
+
+    context = {
+        "tabs": tabs,
+        "tab": tab,
+        "crumb": "Библиотека",
+        "reset_url": f"{request.path}?type={tab}",
+    }
+    htmx = request.headers.get("HX-Request") == "true"
     if tab != "effects":
-        resources = Resource.objects.select_related("technical_group").prefetch_related("tags")
-        if tab in TAB_KINDS:
-            resources = resources.filter(kind=TAB_KINDS[tab])
-        context["resources"] = resources
-    return render(request, "library/catalog.html", context)
+        resources = services.find_resources(
+            kind=TAB_KINDS.get(tab),
+            query=query,
+            technical_group_ids=group_ids,
+            collection_ids=collection_ids,
+            without_collection=without_collection,
+            tag_ids=tag_ids,
+            templates_only=templates_only,
+        )
+        context.update(
+            resources=resources.select_related("technical_group").prefetch_related("tags"),
+            query=query,
+            tile_filters=tile_filters,
+            chosen_groups=set(group_ids),
+            chosen_collections=set(collection_ids),
+            chosen_tags=set(tag_ids),
+            without_collection=without_collection,
+            templates_only=templates_only,
+            counts={
+                "group": len(group_ids),
+                "collection": len(collection_ids) + without_collection,
+                "tag": len(tag_ids),
+            },
+            filtered=bool(query or group_ids or tag_ids or collection_ids or without_collection or templates_only),
+        )
+        if not htmx:
+            context.update(
+                groups=TechnicalGroup.objects.all(),
+                collections=Collection.objects.select_related("technical_group"),
+                tag_groups=TagGroup.objects.prefetch_related("tags"),
+            )
+    template = "library/_catalog_update.html" if htmx else "library/catalog.html"
+    response = render(request, template, context)
+    # Один адрес отдаёт и страницу, и её часть для HTMX: кэш браузера должен их различать.
+    patch_vary_headers(response, ["HX-Request"])
+    return response
 
 
 def _uploaded_stl(request):
