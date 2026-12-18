@@ -220,6 +220,49 @@ def _chosen_many(model, pks, message):
     return found
 
 
+def _require_preview(preview_png):
+    if not preview_png.startswith(PNG_SIGNATURE) or len(preview_png) > PREVIEW_MAX_BYTES:
+        raise LibraryError(
+            "Превью не получено. Дождитесь появления модели в окне просмотра "
+            "и повторите сохранение."
+        )
+
+
+def _attach_stl(resource, check, stl_name, preview_png, saved_files):
+    """Записать файлы и производные данные в поля ресурса, не сохраняя запись.
+
+    Имена записанных файлов попадают в saved_files сразу, чтобы вызывающий
+    код мог удалить их при откате.
+    """
+    for field, extension, content in (
+        (resource.stl, "stl", check.stl_bytes),
+        (resource.preview, "png", preview_png),
+    ):
+        # Хранилище добавляет суффикс, если имя занято, поэтому у дубликата свой файл.
+        field.save(f"{check.sha256}.{extension}", ContentFile(content), save=False)
+        saved_files.append((field.storage, field.name))
+    resource.stl_original_name = os.path.basename(stl_name.replace("\\", "/"))[:255] or "model.stl"
+    resource.stl_sha256 = check.sha256
+    resource.size_x_mm, resource.size_y_mm, resource.size_z_mm = check.report.size_mm
+    resource.geometry_report = check.report.to_dict()
+
+
+def _delete_files(files):
+    for storage, name in files:
+        storage.delete(name)
+
+
+def _tile_placement(technical_group_id, collection_ids, stale_message):
+    group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
+    collections = _chosen_many(Collection, collection_ids, stale_message)
+    for collection in collections:
+        if collection.technical_group_id != group.pk:
+            raise LibraryError(
+                f"Коллекция «{collection.name}» относится к другой технической группе."
+            )
+    return group, collections
+
+
 def import_resource(
     check,
     *,
@@ -242,23 +285,8 @@ def import_resource(
     """
     if kind not in Resource.Kind.values:
         raise LibraryError("Выберите тип ресурса.")
-    if not preview_png.startswith(PNG_SIGNATURE) or len(preview_png) > PREVIEW_MAX_BYTES:
-        raise LibraryError(
-            "Превью не получено. Дождитесь появления модели в окне просмотра "
-            "и повторите сохранение."
-        )
-    size_x, size_y, size_z = check.report.size_mm
-    resource = Resource(
-        kind=kind,
-        name=_clean_name(name),
-        description=description.strip(),
-        stl_original_name=os.path.basename(stl_name.replace("\\", "/"))[:255] or "model.stl",
-        stl_sha256=check.sha256,
-        size_x_mm=size_x,
-        size_y_mm=size_y,
-        size_z_mm=size_z,
-        geometry_report=check.report.to_dict(),
-    )
+    _require_preview(preview_png)
+    resource = Resource(kind=kind, name=_clean_name(name), description=description.strip())
     saved_files = []
     try:
         with transaction.atomic():
@@ -268,34 +296,95 @@ def import_resource(
             tags = _chosen_many(Tag, tag_ids, "Выбранный тег не найден. Выберите файл заново.")
             collections = []
             if resource.is_tile:
-                group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
-                collections = _chosen_many(
-                    Collection, collection_ids, "Выбранная коллекция не найдена. Выберите файл заново."
+                resource.technical_group, collections = _tile_placement(
+                    technical_group_id,
+                    collection_ids,
+                    "Выбранная коллекция не найдена. Выберите файл заново.",
                 )
-                for collection in collections:
-                    if collection.technical_group_id != group.pk:
-                        raise LibraryError(
-                            f"Коллекция «{collection.name}» относится к другой технической группе."
-                        )
-                resource.technical_group = group
                 resource.cell_shape = Resource.CellShape.RECTANGLE
                 resource.is_template = bool(is_template)
-
-            for field, extension, content in (
-                (resource.stl, "stl", check.stl_bytes),
-                (resource.preview, "png", preview_png),
-            ):
-                # Хранилище добавляет суффикс, если имя занято, поэтому у дубликата свой файл.
-                field.save(f"{check.sha256}.{extension}", ContentFile(content), save=False)
-                saved_files.append(field)
+            _attach_stl(resource, check, stl_name, preview_png, saved_files)
             resource.save()
             resource.tags.set(tags)
             resource.collections.set(collections)
     except BaseException:
-        for field in saved_files:
-            field.storage.delete(field.name)
+        _delete_files(saved_files)
         raise
     return resource
+
+
+@transaction.atomic
+def update_resource(
+    resource_id,
+    *,
+    name,
+    description="",
+    tag_ids=(),
+    technical_group_id=None,
+    collection_ids=(),
+    is_template=False,
+):
+    """Изменить свойства ресурса без повторного импорта.
+
+    Группу плитки можно сменить, только если до правки плитка не входила
+    ни в одну коллекцию. Снять коллекции и сменить группу одной правкой нельзя.
+    У элемента поля плитки отбрасываются, как при импорте.
+    """
+    resource = _locked(Resource, resource_id)
+    tags = _chosen_many(Tag, tag_ids, "Выбранный тег не найден. Откройте карточку заново.")
+    if resource.is_tile:
+        group, collections = _tile_placement(
+            technical_group_id, collection_ids, "Выбранная коллекция не найдена. Откройте карточку заново."
+        )
+        if group.pk != resource.technical_group_id and resource.collections.exists():
+            raise LibraryError(
+                f"Техническую группу плитки «{resource.name}» нельзя сменить, пока плитка "
+                "входит в коллекции. Сначала исключите её из всех коллекций и сохраните."
+            )
+        resource.technical_group = group
+        resource.is_template = bool(is_template)
+    resource.name = _clean_name(name)
+    resource.description = description.strip()
+    resource.save()
+    resource.tags.set(tags)
+    if resource.is_tile:
+        resource.collections.set(collections)
+    return resource
+
+
+def replace_stl(resource_id, check, *, stl_name, preview_png):
+    """Заменить STL ресурса проверенным файлом.
+
+    Идентификатор, свойства и связи сохраняются, производные данные и превью
+    обновляются. Прежние файлы удаляются только после успешной записи в базу.
+    """
+    _require_preview(preview_png)
+    saved_files = []
+    try:
+        with transaction.atomic():
+            resource = _locked(Resource, resource_id)
+            old_files = [
+                (resource.stl.storage, resource.stl.name),
+                (resource.preview.storage, resource.preview.name),
+            ]
+            _attach_stl(resource, check, stl_name, preview_png, saved_files)
+            resource.save()
+    except BaseException:
+        _delete_files(saved_files)
+        raise
+    _delete_files(old_files)
+    return resource
+
+
+def delete_resource(resource_id):
+    with transaction.atomic():
+        resource = _locked(Resource, resource_id)
+        files = [
+            (resource.stl.storage, resource.stl.name),
+            (resource.preview.storage, resource.preview.name),
+        ]
+        resource.delete()
+    _delete_files(files)
 
 
 def find_resources(
