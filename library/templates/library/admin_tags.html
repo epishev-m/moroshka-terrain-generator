@@ -1,0 +1,12 @@
+{% extends "library/admin_base.html" %}
+{% block admin %}
+<p class="muted summary">{% if tag_groups %}Групп тегов: {{ tag_groups|length }}{% else %}Групп тегов пока нет.{% endif %}</p>
+<div class="grid">
+  {% for tag_group in tag_groups %}
+  <article class="card info">
+    <b>{{ tag_group.name }}</b>
+    {% for tag in tag_group.tags.all %}<span class="chip">{{ tag.name }}</span>{% empty %}<small>Тегов нет</small>{% endfor %}
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

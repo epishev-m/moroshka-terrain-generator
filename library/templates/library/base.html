@@ -1,0 +1,17 @@
+{% load static %}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TerrainFlow · {{ crumb|default:"Рабочее пространство" }}</title>
+<link rel="stylesheet" href="{% static 'library/app.css' %}">
+</head>
+<body>
+<header class="topbar">
+  <strong class="brand"><a href="{% url 'library:home' %}">◈ Terrain<b>Flow</b></a></strong>
+  <a href="{% url 'library:home' %}">Все разделы</a>
+  {% if crumb %}<span class="crumb">{{ crumb }}</span>{% endif %}
+</header>
+{% block body %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,153 @@
+/* Стили перенесены из mockups/library.html. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: #f7f8f5;
+  color: #203730;
+  font: 15px Arial, sans-serif;
+}
+
+a { color: inherit; text-decoration: none; }
+p { line-height: 1.5; }
+small, .muted { color: #61736b; }
+small { font-size: 13px; }
+h1 { font-size: 32px; letter-spacing: -1px; margin: 0 auto 0 0; }
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #dce1db;
+  border-radius: 9px;
+  padding: 11px 14px;
+  cursor: pointer;
+}
+button:hover, select:hover { border-color: #6c9982; }
+:focus-visible { outline: 3px solid #ffbb55; }
+.primary { background: #22664e; color: white; border-color: transparent; }
+
+/* Шапка */
+.topbar, .row, .tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.topbar {
+  min-height: 76px;
+  padding: 14px 3%;
+  background: white;
+  border-bottom: 1px solid #dce1db;
+}
+.topbar a:hover { color: #22664e; }
+.brand { font-size: 21px; letter-spacing: -1px; margin-right: auto; }
+.brand b { color: #338461; }
+.crumb { border-left: 1px solid #ddd; padding-left: 18px; margin-left: 10px; }
+
+/* Главная */
+.home { max-width: 1120px; margin: auto; padding: 8vh 4%; }
+.modules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: 18px;
+  margin-top: 30px;
+}
+.module {
+  background: white;
+  border: 1px solid #dce1db;
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 290px;
+}
+.module svg {
+  width: 50px;
+  height: 50px;
+  margin-bottom: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.module h2 { margin: 0; font-size: 22px; }
+.module p { opacity: .83; }
+.module span { margin-top: auto; font-size: 14px; }
+.module:first-child { background: #193c34; color: white; }
+.module:first-child:hover { background: #245448; }
+.module:first-child span, .module:first-child svg { color: #c3efad; }
+
+/* Рабочая область разделов */
+.workspace { min-height: calc(100vh - 76px); }
+.workspace.with-menu { display: grid; grid-template-columns: 224px minmax(0, 1fr); }
+.content { padding: 34px 4%; min-width: 0; }
+.summary { margin: 22px 0 0; }
+
+.menu { background: #193c34; color: #dcece3; padding: 24px 14px; }
+.menu small {
+  display: block;
+  color: #9ebcaf;
+  text-transform: uppercase;
+  letter-spacing: 1.6px;
+  font-size: 11px;
+  margin: 17px 14px 12px;
+}
+.menu a { display: block; margin-bottom: 4px; padding: 13px; border-radius: 9px; }
+.menu a:hover { background: #285247; }
+.menu a.on { color: #193c34; background: #c3efad; }
+.menu a.on:hover { background: #cee8cc; color: #16382d; }
+
+.tabs { margin: 22px 0 0; }
+.tabs a { padding: 11px 14px; border-radius: 9px; }
+.tabs a:hover { background: #cee8cc; color: #16382d; }
+.tabs a.on { background: #22664e; color: white; }
+
+/* Карточки */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 18px;
+  margin-top: 18px;
+}
+.card {
+  overflow: hidden;
+  background: white;
+  border: 1px solid #dce1db;
+  border-radius: 14px;
+  transition: box-shadow .15s;
+}
+.card:hover { box-shadow: 0 5px 16px #163a3014; }
+.art {
+  position: relative;
+  height: 185px;
+  background: radial-gradient(#d5d9d4 .85px, transparent 1px) 0 0 / 14px 14px, #eaede8;
+}
+.badge {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  font-size: 12px;
+  background: #ffffffed;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.info { padding: 16px; }
+.info b { display: block; font-size: 17px; margin: 6px 0 10px; }
+.chip {
+  font-size: 12px;
+  display: inline-block;
+  background: #eff3ef;
+  padding: 5px 8px;
+  border-radius: 6px;
+  margin: 2px 4px 2px 0;
+}
+
+@media (max-width: 850px) {
+  .workspace.with-menu { display: block; }
+  .menu { padding: 10px; }
+  .menu small { display: none; }
+  .menu a { display: inline-block; padding: 9px; font-size: 14px; }
+  .content { padding: 20px; }
+}

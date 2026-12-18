@@ -1,0 +1,32 @@
+{% extends "library/base.html" %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+    <div class="row"><h1>Каталог</h1></div>
+    <nav class="tabs" aria-label="Тип ресурса">
+      {% for key, label in tabs %}
+      <a href="{% url 'library:catalog' %}?type={{ key }}"{% if key == tab %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    {% if tab == "effects" %}
+    <p class="muted summary">Эффекты появятся вместе с редактором.</p>
+    {% else %}
+    <p class="muted summary">
+      {% if resources %}Найдено {{ resources|length }}{% else %}В библиотеке пока нет ресурсов.{% endif %}
+    </p>
+    <div class="grid">
+      {% for resource in resources %}
+      <article class="card">
+        <div class="art">{% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}</div>
+        <div class="info">
+          <small>{{ resource.get_kind_display }}{% if resource.is_tile %} · 1×1{% endif %}</small>
+          <b>{{ resource.name }}</b>
+          {% for tag in resource.tags.all %}<span class="chip">{{ tag.name }}</span>{% endfor %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

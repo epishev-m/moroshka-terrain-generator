@@ -1,0 +1,15 @@
+{% extends "library/base.html" %}
+{% block body %}
+<main class="workspace with-menu">
+  <aside class="menu">
+    <small>Администрирование</small>
+    {% for route, label in sections %}
+    <a href="{% url route %}"{% if label == title %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </aside>
+  <section class="content">
+    <div class="row"><h1>{{ title }}</h1></div>
+    {% block admin %}{% endblock %}
+  </section>
+</main>
+{% endblock %}

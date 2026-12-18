@@ -1,0 +1,26 @@
+{% extends "library/base.html" %}
+{% block body %}
+<main class="home">
+  <h1>Рабочее пространство</h1>
+  <div class="modules">
+    <a class="module" href="{% url 'library:catalog' %}">
+      <svg viewBox="0 0 48 48"><path d="M3 14 24 4 45 14 24 24Z M3 23 24 33 45 23 M3 32 24 42 45 32"/></svg>
+      <h2>Библиотека</h2>
+      <p>Поиск, просмотр и импорт плиток и элементов. Каталог эффектов.</p>
+      <span>Открыть каталог →</span>
+    </a>
+    <article class="module">
+      <svg viewBox="0 0 48 48"><path d="M5 14 24 4 43 14 24 24Z M5 14V34L24 44 43 34V14 M24 24V44 M14 9 33 19"/></svg>
+      <h2>Редактор</h2>
+      <p>Создание и доработка моделей террейна.</p>
+      <span class="muted">В планах</span>
+    </article>
+    <a class="module" href="{% url 'library:admin_collections' %}">
+      <svg viewBox="0 0 48 48"><path d="M4 10H15M23 10H44M4 24H29M37 24H44M4 38H10M18 38H44"/><circle cx="19" cy="10" r="4"/><circle cx="33" cy="24" r="4"/><circle cx="14" cy="38" r="4"/></svg>
+      <h2>Администрирование</h2>
+      <p>Коллекции, технические группы, теги и пользователи.</p>
+      <span>Открыть админку →</span>
+    </a>
+  </div>
+</main>
+{% endblock %}
