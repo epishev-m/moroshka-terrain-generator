@@ -10,7 +10,7 @@ Test with `uv run python manage.py test`. Use synthetic meshes built in code. Do
 
 ## Rules
 
-- Keep geometry analysis in a package that does not import Django. It takes STL bytes and returns a report.
+- Keep geometry analysis in the `geometry` package, which does not import Django. It takes STL bytes and returns a report.
 - Store an uploaded STL byte for byte. Never rewrite, repair, recentre or rescale a stored file. Centre the model only in the viewer and the preview.
 - Put library rules in service functions that run in a transaction. Keep views thin. Cover each acceptance scenario in docs/library.md with a test.
 - Keep `data/` with the database, STL files and previews out of Git.
