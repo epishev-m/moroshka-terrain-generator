@@ -1,5 +1,4 @@
 @echo off
-rem Запуск для разработки: правки кода, шаблонов и статики видны после обновления страницы.
 cd /d "%~dp0"
 set TERRAINFLOW_DEBUG=1
 uv run python manage.py migrate -v 0
