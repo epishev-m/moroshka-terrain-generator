@@ -367,8 +367,41 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .files .warnings { margin: 6px 0 0; }
 .files .failed { color: var(--alert-text); }
 
+/* Карточка ресурса: те же поверхности, что у карточек каталога */
+.back { display: inline-block; margin-bottom: 14px; font-size: 14px; color: var(--accent-text); }
+.back:hover { text-decoration: underline; }
+.title { margin-right: auto; min-width: 0; }
+.title small { display: block; margin-bottom: 4px; }
+.title h1 { overflow-wrap: anywhere; }
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  min-width: 0;
+}
+.content .panel h2 { margin: 0 0 14px; }
+.panel > :last-child { margin-bottom: 0; }
+.toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.toolbar .last { margin-left: auto; }
+.split.detail { gap: 18px; }
+.side { display: grid; gap: 18px; min-width: 0; }
+.side form.alert { margin: 0; }
+.panel.stage { padding: 0; overflow: hidden; position: sticky; top: 18px; }
+.stage .viewer { border-radius: 0; aspect-ratio: auto; height: clamp(320px, calc(100vh - 290px), 760px); }
+.stage p { margin: 0; padding: 12px 16px; font-size: 13px; border-top: 1px solid var(--border); }
+.facts dd { overflow-wrap: anywhere; }
+
 @media (max-width: 850px) {
   .split { grid-template-columns: minmax(0, 1fr); }
+  .panel.stage { position: static; }
+  .stage .viewer { height: auto; aspect-ratio: 48 / 37; }
 }
 
 /* Каталог: панель фильтров и поиск */
@@ -380,7 +413,6 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .filters output { float: right; color: #c3efad; }
 .filters label { display: flex; gap: 8px; padding: 7px 0; cursor: pointer; }
 .filters label:hover { color: #c3efad; }
-.filters label.templates { border-top: 1px solid #416158; padding-top: 17px; }
 .filters input[type=checkbox] { accent-color: #72bb87; width: 17px; height: 17px; margin: 0; flex: none; }
 .filters small { display: block; color: #9ebcaf; margin: 8px 0 2px; }
 .filters a.button, .filters button {

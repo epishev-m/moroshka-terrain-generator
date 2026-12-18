@@ -7,10 +7,11 @@
 {% block body %}
 <main class="workspace">
   <section class="content">
-    <div class="row"><h1>Замена STL</h1><a class="button" href="{% url 'library:resource_detail' resource.pk %}">← В карточку</a></div>
-    <div class="split">
+    <a class="back" href="{% url 'library:resource_detail' resource.pk %}">← {{ resource.name }}</a>
+    <div class="row"><h1>Замена STL</h1></div>
+    <div class="split detail">
       {# Идентификаторы полей те же, что на странице импорта: обе страницы обслуживает import.js. #}
-      <form id="import-form" class="edit" method="post" enctype="multipart/form-data"
+      <form id="import-form" class="panel edit" method="post" enctype="multipart/form-data"
             hx-post="{% url 'library:resource_replace' resource.pk %}" hx-target="#import-details" hx-encoding="multipart/form-data">
         {% csrf_token %}
         <dl class="facts">
@@ -27,7 +28,7 @@
         <p class="muted htmx-indicator">Проверяем файл…</p>
         <div id="import-details"></div>
       </form>
-      <div>
+      <div class="panel stage">
         <div id="import-viewer" class="viewer"></div>
         <p class="muted" id="import-viewer-status">Новая модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
       </div>

@@ -196,6 +196,14 @@ class ImportPageTests(MediaCase):
         response = self.client.get(reverse("library:resource_import"), {"kind": "element"})
         self.assertContains(response, '<option value="element" selected>')
         self.assertContains(response, "three.module.min.js")
+        self.assertContains(response, reverse("library:assets"))
+
+    def test_page_from_templates_tab_presets_template_flag(self):
+        page = self.client.get(reverse("library:resource_import"), {"template": "1"})
+        self.assertContains(page, 'name="preset_template" value="1"')
+        checked = 'name="is_template" value="1" checked'
+        self.assertContains(self.upload("resource_import_check", box_stl(), preset_template="1"), checked)
+        self.assertNotContains(self.upload("resource_import_check", box_stl()), checked)
 
     def test_check_shows_size_and_form_without_size_inputs(self):
         """Сценарий: плитка 49,8 × 49,8 × 5 мм, ручной ввод размеров недоступен."""
@@ -239,7 +247,9 @@ class ImportPageTests(MediaCase):
         self.assertContains(card, "Без коллекции")
         self.assertNotContains(card, "<input")
 
-        self.assertContains(self.client.get(reverse("library:catalog")), "Каменная кладка")
+        self.assertContains(card, reverse("library:assets"))
+        self.assertContains(self.client.get(reverse("library:assets")), "Каменная кладка")
+        self.assertNotContains(self.client.get(reverse("library:catalog")), "Каменная кладка")
 
     def test_duplicate_warning_links_to_existing_card_and_allows_separate_import(self):
         """Сценарии: открыть существующий ресурс или продолжить импорт."""

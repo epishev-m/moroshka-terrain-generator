@@ -123,13 +123,15 @@ class UpdateResourceTests(ResourceCase):
         row, files = self.snapshot(tile)
 
         self.update(tile, is_template=True)
-        found = services.find_resources(without_collection=True, templates_only=True)
+        found = services.find_resources(section=services.ASSETS, without_collection=True)
         self.assertEqual([r.pk for r in found], [tile.pk])
+        self.assertFalse(services.find_resources(section=services.MODELS))
         self.assertEqual(self.stored_files(), files)
         self.assertEqual(Resource.objects.get(pk=tile.pk).stl_sha256, row["stl_sha256"])
 
         self.update(tile, is_template=False)
-        self.assertFalse(services.find_resources(templates_only=True))
+        self.assertFalse(services.find_resources(section=services.ASSETS))
+        self.assertEqual(services.find_resources(section=services.MODELS).get().pk, tile.pk)
 
     def test_element_gets_several_tags_of_one_group(self):
         """Сценарий: назначить «Металл» и «Дерево» одному элементу."""
@@ -327,7 +329,7 @@ class ResourcePageTests(ResourceCase):
         self.assertContains(card, "Кладка")
         self.assertContains(card, "Сырой камень")
         self.assertContains(card, "Склеп")
-        self.assertContains(card, "шаблон")
+        self.assertContains(card, "◇ Шаблон")
 
     def test_blocked_group_change_reopens_the_form_with_reason_and_entered_values(self):
         """Сценарий: сменить группу плитки, пока она входит в коллекцию."""

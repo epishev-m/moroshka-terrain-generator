@@ -387,22 +387,32 @@ def delete_resource(resource_id):
     _delete_files(files)
 
 
+MODELS = "models"
+ASSETS = "assets"
+
+
 def find_resources(
     *,
+    section=None,
     kind=None,
     query="",
     technical_group_ids=(),
     collection_ids=(),
     without_collection=False,
     tag_ids=(),
-    templates_only=False,
 ):
-    """Выдача каталога по правилам фильтров из docs/library.md, «Навигация».
+    """Выдача каталога и списка ассетов по правилам из docs/library.md, «Навигация».
 
-    Техническая группа ограничивает только плитки. Коллекции и признак шаблона
-    есть только у плиток, поэтому с ними элементы в выдачу не попадают.
+    Раздел MODELS — готовые плитки без признака шаблона, ASSETS — шаблоны и элементы.
+    Техническая группа ограничивает только плитки. Коллекции есть только у плиток,
+    поэтому с ними элементы в выдачу не попадают.
     """
     resources = Resource.objects.all()
+    ready_model = Q(kind=Resource.Kind.TILE, is_template=False)
+    if section == MODELS:
+        resources = resources.filter(ready_model)
+    elif section == ASSETS:
+        resources = resources.exclude(ready_model)
     if kind:
         resources = resources.filter(kind=kind)
     needle = normalize_name(query or "")
@@ -417,8 +427,6 @@ def find_resources(
         if without_collection:
             in_collections |= Q(collections__isnull=True)
         resources = resources.filter(in_collections, kind=Resource.Kind.TILE)
-    if templates_only:
-        resources = resources.filter(is_template=True)
     if tag_ids:
         resources = resources.filter(tags__in=tag_ids)
     return resources.distinct()

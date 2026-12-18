@@ -7,6 +7,7 @@ app_name = "library"
 urlpatterns = [
     path("", views.home, name="home"),
     path("library/", views.catalog, name="catalog"),
+    path("assets/", views.assets, name="assets"),
     path("library/import/", views.resource_import, name="resource_import"),
     path("library/import/check/", views.resource_import_check, name="resource_import_check"),
     path("library/import/batch/", views.resource_import_batch, name="resource_import_batch"),

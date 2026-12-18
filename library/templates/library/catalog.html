@@ -4,10 +4,10 @@
   {% if tab != "effects" %}
   <aside class="filters">
     {# Поле поиска стоит над карточками и привязано к этой форме атрибутом form. #}
-    <form id="filters" action="{% url 'library:catalog' %}"
-          hx-get="{% url 'library:catalog' %}" hx-target="#results" hx-push-url="true"
+    <form id="filters" action="{{ page_url }}"
+          hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
           hx-trigger="change, input delay:300ms from:#query">
-      <input type="hidden" name="type" value="{{ tab }}">
+      {% if tab %}<input type="hidden" name="type" value="{{ tab }}">{% endif %}
       <h2>Фильтры</h2>
       <details open>
         <summary>Технические группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
@@ -37,9 +37,6 @@
         {% empty %}<small>Тегов пока нет.</small>
         {% endfor %}
       </details>
-      {% if tile_filters %}
-      <label class="templates"><input type="checkbox" name="templates" value="1"{% if templates_only %} checked{% endif %}>Только шаблоны</label>
-      {% endif %}
       <noscript><button>Применить</button></noscript>
       <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
     </form>
@@ -47,10 +44,10 @@
   {% endif %}
   <section class="content">
     <div class="row">
-      <h1>Каталог</h1>
-      {% if tab != "effects" %}<a class="button primary" href="{% url 'library:resource_import' %}{% if tab == "elements" %}?kind=element{% endif %}">＋ Импорт STL</a>{% endif %}
+      <h1>{{ title }}</h1>
+      {% if tab != "effects" %}<a class="button primary" href="{{ import_url }}">＋ Импорт STL</a>{% endif %}
     </div>
-    {% include "library/_catalog_tabs.html" %}
+    {% if tabs %}{% include "library/_catalog_tabs.html" %}{% endif %}
     {% if tab == "effects" %}
     <p class="muted summary">Эффекты появятся вместе с редактором.</p>
     {% else %}

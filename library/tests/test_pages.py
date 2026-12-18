@@ -10,6 +10,7 @@ class NavigationTests(TestCase):
     def test_home_links_to_library_and_admin(self):
         response = self.client.get(reverse("library:home"))
         self.assertContains(response, reverse("library:catalog"))
+        self.assertContains(response, reverse("library:assets"))
         self.assertContains(response, reverse("library:admin_groups"))
         self.assertContains(response, "В планах")
 
@@ -30,7 +31,7 @@ class NavigationTests(TestCase):
                 self.assertContains(response, "Администрирование")
 
 
-class CatalogTests(TestCase):
+class AssetTabsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         group = TechnicalGroup.objects.create(name="Стандарт")
@@ -38,7 +39,7 @@ class CatalogTests(TestCase):
         make_resource(name="Ревизионный люк", kind=Resource.Kind.ELEMENT)
 
     def open(self, tab):
-        return self.client.get(reverse("library:catalog"), {"type": tab})
+        return self.client.get(reverse("library:assets"), {"type": tab})
 
     def test_tabs_split_resources_by_kind(self):
         everything = self.open("all")
@@ -46,7 +47,7 @@ class CatalogTests(TestCase):
         self.assertContains(everything, "Ревизионный люк")
         self.assertContains(everything, "Шаблон")
 
-        tiles = self.open("tiles")
+        tiles = self.open("templates")
         self.assertContains(tiles, "Каменная кладка")
         self.assertNotContains(tiles, "Ревизионный люк")
 

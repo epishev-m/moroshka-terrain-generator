@@ -169,5 +169,10 @@ class Resource(NamedModel):
         return self.kind == self.Kind.TILE
 
     @property
+    def is_asset(self):
+        """Шаблоны и элементы лежат в списке ассетов, остальные плитки — в каталоге."""
+        return not self.is_tile or self.is_template
+
+    @property
     def geometry_warnings(self):
         return [geometry.warning_text(**w) for w in self.geometry_report.get("warnings", [])]

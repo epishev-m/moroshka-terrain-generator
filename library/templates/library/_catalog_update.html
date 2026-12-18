@@ -1,3 +1,3 @@
 {% include "library/_catalog_results.html" %}
-{% include "library/_catalog_tabs.html" with oob=True %}
+{% if tabs %}{% include "library/_catalog_tabs.html" with oob=True %}{% endif %}
 {% include "library/_catalog_counts.html" with oob=True %}
