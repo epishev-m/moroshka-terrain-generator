@@ -88,31 +88,71 @@ export function createViewer(container) {
   let scene = null;
   let geometry = null;
 
+  function orbitAngles() {
+    const offset = camera.position.clone().sub(controls.target);
+    const radius = offset.length();
+    return {
+      radius,
+      azimuth: Math.atan2(offset.y, offset.x),
+      polar: Math.acos(THREE.MathUtils.clamp(offset.z / radius, -1, 1)),
+    };
+  }
+
+  function setOrbit(azimuth, polar, radius) {
+    camera.position
+      .set(Math.sin(polar) * Math.cos(azimuth), Math.sin(polar) * Math.sin(azimuth), Math.cos(polar))
+      .multiplyScalar(radius)
+      .add(controls.target);
+    controls.update();
+  }
+
+  let flight = 0;
+  function stopFlight() {
+    cancelAnimationFrame(flight);
+    flight = 0;
+  }
+
+  // Перелёт идёт по углам орбиты, а не по прямой: расстояние до модели
+  // не меняется и горизонт не заваливается, как при обычном вращении.
+  function flyTo(direction) {
+    stopFlight();
+    const from = orbitAngles();
+    const [x, y, z] = direction;
+    const polar = Math.acos(z / Math.hypot(x, y, z));
+    // Азимут ведём по короткой дуге.
+    const turn = THREE.MathUtils.euclideanModulo(Math.atan2(y, x) - from.azimuth + Math.PI, 2 * Math.PI) - Math.PI;
+    const tilt = polar - from.polar;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setOrbit(from.azimuth + turn, polar, from.radius);
+      return;
+    }
+    // Короткий поворот занимает меньше времени, чтобы не казаться вязким.
+    const duration = 250 + 250 * Math.min(1, Math.max(Math.abs(turn), Math.abs(tilt)) / Math.PI);
+    const started = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - started) / duration);
+      // Кубическое ease-in-out: плавный разгон и плавная остановка.
+      const eased = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+      setOrbit(from.azimuth + turn * eased, from.polar + tilt * eased, from.radius);
+      flight = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    flight = requestAnimationFrame(step);
+  }
+
+  // Любое ручное управление камерой прерывает перелёт.
+  controls.addEventListener("start", stopFlight);
+
   const gizmo = createGizmo(container, {
-    onPick(direction) {
-      const distance = camera.position.distanceTo(controls.target);
-      camera.position
-        .set(...direction)
-        .normalize()
-        .multiplyScalar(distance)
-        .add(controls.target);
-      controls.update();
-    },
+    onPick: flyTo,
     // Те же направления, что у OrbitControls: модель идёт за указателем.
     onDrag(dx, dy) {
-      const offset = camera.position.clone().sub(controls.target);
-      const radius = offset.length();
-      const azimuth = Math.atan2(offset.y, offset.x) - dx * GIZMO_DRAG_SPEED;
-      const polar = THREE.MathUtils.clamp(
-        Math.acos(THREE.MathUtils.clamp(offset.z / radius, -1, 1)) - dy * GIZMO_DRAG_SPEED,
-        0.001,
-        Math.PI - 0.001,
+      stopFlight();
+      const { radius, azimuth, polar } = orbitAngles();
+      setOrbit(
+        azimuth - dx * GIZMO_DRAG_SPEED,
+        THREE.MathUtils.clamp(polar - dy * GIZMO_DRAG_SPEED, 0.001, Math.PI - 0.001),
+        radius,
       );
-      camera.position
-        .set(Math.sin(polar) * Math.cos(azimuth), Math.sin(polar) * Math.sin(azimuth), Math.cos(polar))
-        .multiplyScalar(radius)
-        .add(controls.target);
-      controls.update();
     },
   });
 
@@ -141,6 +181,7 @@ export function createViewer(container) {
 
   return {
     show(nextGeometry) {
+      stopFlight();
       geometry = nextGeometry;
       scene = buildScene(geometry, camera);
       frame(camera, geometry, container.clientWidth / container.clientHeight || 1);
@@ -149,6 +190,7 @@ export function createViewer(container) {
       resize();
     },
     clear() {
+      stopFlight();
       scene = null;
       geometry = null;
       render();
