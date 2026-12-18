@@ -209,6 +209,14 @@ def check_stl(stl_bytes):
     return STLCheck(stl_bytes, sha256, report, _find_duplicates(sha256))
 
 
+def check_cutter(stl_bytes):
+    """Проверить файл выреза. Дубликаты для выреза не ищем."""
+    try:
+        return check_stl(stl_bytes)
+    except LibraryError as error:
+        raise LibraryError(f"Вырез: {error.message}") from None
+
+
 def _chosen_many(model, pks, message):
     try:
         pks = {int(pk) for pk in pks}
@@ -241,10 +249,26 @@ def _attach_stl(resource, check, stl_name, preview_png, saved_files):
         # Хранилище добавляет суффикс, если имя занято, поэтому у дубликата свой файл.
         field.save(f"{check.sha256}.{extension}", ContentFile(content), save=False)
         saved_files.append((field.storage, field.name))
-    resource.stl_original_name = os.path.basename(stl_name.replace("\\", "/"))[:255] or "model.stl"
+    resource.stl_original_name = _file_name(stl_name, "model.stl")
     resource.stl_sha256 = check.sha256
     resource.size_x_mm, resource.size_y_mm, resource.size_z_mm = check.report.size_mm
     resource.geometry_report = check.report.to_dict()
+
+
+def _attach_cutter(resource, check, stl_name, saved_files):
+    resource.cutter.save(f"{check.sha256}.stl", ContentFile(check.stl_bytes), save=False)
+    saved_files.append((resource.cutter.storage, resource.cutter.name))
+    resource.cutter_original_name = _file_name(stl_name, "cutter.stl")
+    resource.cutter_sha256 = check.sha256
+    resource.cutter_report = check.report.to_dict()
+
+
+def _file_name(uploaded_name, default):
+    return os.path.basename(uploaded_name.replace("\\", "/"))[:255] or default
+
+
+def _cutter_files(resource):
+    return [(resource.cutter.storage, resource.cutter.name)] if resource.cutter else []
 
 
 def _delete_files(files):
@@ -276,12 +300,15 @@ def import_resource(
     collection_ids=(),
     is_template=False,
     allow_duplicate=False,
+    cutter_check=None,
+    cutter_name="",
 ):
     """Создать ресурс из проверенного STL.
 
     Превью рисует браузер, без него ресурс не сохраняем. У элемента поля плитки
     (группа, коллекции, шаблон) молча отбрасываются: форма импорта общая, и
-    скрытые поля могут прийти с прежними значениями.
+    скрытые поля могут прийти с прежними значениями. По той же причине у плитки
+    отбрасывается вырез.
     """
     if kind not in Resource.Kind.values:
         raise LibraryError("Выберите тип ресурса.")
@@ -303,6 +330,8 @@ def import_resource(
                 )
                 resource.cell_shape = Resource.CellShape.RECTANGLE
                 resource.is_template = bool(is_template)
+            elif cutter_check:
+                _attach_cutter(resource, cutter_check, cutter_name, saved_files)
             _attach_stl(resource, check, stl_name, preview_png, saved_files)
             resource.save()
             resource.tags.set(tags)
@@ -376,12 +405,44 @@ def replace_stl(resource_id, check, *, stl_name, preview_png):
     return resource
 
 
+def set_cutter(resource_id, check, *, stl_name):
+    """Добавить элементу вырез или заменить его. STL элемента и превью не меняются."""
+    saved_files = []
+    try:
+        with transaction.atomic():
+            resource = _locked(Resource, resource_id)
+            if resource.is_tile:
+                raise LibraryError("Вырез есть только у элемента.")
+            old_files = _cutter_files(resource)
+            _attach_cutter(resource, check, stl_name, saved_files)
+            resource.save()
+    except BaseException:
+        _delete_files(saved_files)
+        raise
+    _delete_files(old_files)
+    return resource
+
+
+def remove_cutter(resource_id):
+    with transaction.atomic():
+        resource = _locked(Resource, resource_id)
+        old_files = _cutter_files(resource)
+        resource.cutter = ""
+        resource.cutter_original_name = ""
+        resource.cutter_sha256 = ""
+        resource.cutter_report = {}
+        resource.save()
+    _delete_files(old_files)
+    return resource
+
+
 def delete_resource(resource_id):
     with transaction.atomic():
         resource = _locked(Resource, resource_id)
         files = [
             (resource.stl.storage, resource.stl.name),
             (resource.preview.storage, resource.preview.name),
+            *_cutter_files(resource),
         ]
         resource.delete()
     _delete_files(files)

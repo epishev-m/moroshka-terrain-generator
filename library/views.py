@@ -142,7 +142,19 @@ def _uploaded_stl(request):
     return upload.name, upload.read()
 
 
-def _import_details(request, check=None, error=None, name=None):
+def _uploaded_cutter(request):
+    """Имя и проверка выреза из формы импорта. У плитки выреза нет, файл отбрасываем."""
+    upload = request.FILES.get("cutter")
+    if upload is None or request.POST.get("kind") != Resource.Kind.ELEMENT:
+        return "", None
+    return upload.name, services.check_cutter(upload.read())
+
+
+def _warning_texts(check):
+    return [geometry.warning_text(w.code, w.count) for w in check.report.warnings]
+
+
+def _import_details(request, check=None, error=None, name=None, cutter=None):
     """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
     post = request.POST
     if name is not None and post.get("preset_template") == "1":
@@ -153,7 +165,9 @@ def _import_details(request, check=None, error=None, name=None):
     if check:
         context.update(
             name=post.get("name", "") if name is None else name,
-            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+            warnings=_warning_texts(check),
+            cutter=cutter,
+            cutter_warnings=_warning_texts(cutter) if cutter else [],
             tag_groups=TagGroup.objects.prefetch_related("tags"),
             groups=TechnicalGroup.objects.prefetch_related("collections"),
             chosen_tags=set(post.getlist("tags")),
@@ -169,10 +183,16 @@ def resource_import_check(request):
         check = services.check_stl(stl_bytes)
     except LibraryError as error:
         return _import_details(request, error=error)
-    return _import_details(request, check, name=PurePath(file_name).stem)
+    # Проверку запускает и выбор выреза. Тогда название уже могли поправить, его не трогаем.
+    name = None if request.headers.get("HX-Trigger") == "import-cutter" else PurePath(file_name).stem
+    try:
+        _, cutter = _uploaded_cutter(request)
+    except LibraryError as error:
+        return _import_details(request, check, error, name=name)
+    return _import_details(request, check, name=name, cutter=cutter)
 
 
-def _import_from_request(request, check, file_name, name):
+def _import_from_request(request, check, file_name, name, cutter=None, cutter_name=""):
     post = request.POST
     preview = request.FILES.get("preview")
     return services.import_resource(
@@ -187,6 +207,8 @@ def _import_from_request(request, check, file_name, name):
         collection_ids=post.getlist("collections"),
         is_template=post.get("is_template") == "1",
         allow_duplicate=post.get("allow_duplicate") == "1",
+        cutter_check=cutter,
+        cutter_name=cutter_name,
     )
 
 
@@ -211,10 +233,14 @@ def resource_import(request):
         check = services.check_stl(stl_bytes)
     except LibraryError as error:
         return _import_details(request, error=error)
+    cutter = None
     try:
-        resource = _import_from_request(request, check, file_name, request.POST.get("name"))
+        cutter_name, cutter = _uploaded_cutter(request)
+        resource = _import_from_request(
+            request, check, file_name, request.POST.get("name"), cutter, cutter_name
+        )
     except LibraryError as error:
-        return _import_details(request, check, error)
+        return _import_details(request, check, error, cutter=cutter)
     response = HttpResponse()
     response["HX-Redirect"] = reverse("library:resource_detail", args=[resource.pk])
     return response
@@ -283,32 +309,49 @@ def resource_detail(request, pk):
     )
     resource = get_object_or_404(resources, pk=pk)
     mode = request.GET.get("mode", "")
-    draft = error = None
+    draft = error = cutter_error = None
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete"):
+        if action not in ("update", "delete", "set_cutter", "delete_cutter"):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
                 services.delete_resource(pk)
                 return redirect("library:assets" if resource.is_asset else "library:catalog")
-            services.update_resource(
-                pk,
-                name=post.get("name"),
-                description=post.get("description", ""),
-                tag_ids=post.getlist("tags"),
-                technical_group_id=post.get("technical_group_id"),
-                collection_ids=post.getlist("collections"),
-                is_template=post.get("is_template") == "1",
-            )
+            if action == "set_cutter":
+                upload = request.FILES.get("cutter")
+                if upload is None:
+                    raise LibraryError("Выберите файл выреза.")
+                services.set_cutter(pk, services.check_cutter(upload.read()), stl_name=upload.name)
+            elif action == "delete_cutter":
+                services.remove_cutter(pk)
+            else:
+                services.update_resource(
+                    pk,
+                    name=post.get("name"),
+                    description=post.get("description", ""),
+                    tag_ids=post.getlist("tags"),
+                    technical_group_id=post.get("technical_group_id"),
+                    collection_ids=post.getlist("collections"),
+                    is_template=post.get("is_template") == "1",
+                )
         except Resource.DoesNotExist:
             raise Http404("Ресурс не найден.") from None
         except LibraryError as failure:
-            mode, draft, error = "edit", post, failure
+            if action == "update":
+                mode, draft, error = "edit", post, failure
+            else:
+                mode, cutter_error = "", failure
         else:
             return redirect("library:resource_detail", pk=pk)
-    context = {"resource": resource, "crumb": _crumb(resource), "mode": mode, "error": error}
+    context = {
+        "resource": resource,
+        "crumb": _crumb(resource),
+        "mode": mode,
+        "error": error,
+        "cutter_error": cutter_error,
+    }
     if mode == "edit":
         context.update(
             _edit_fields(resource, draft),
@@ -369,6 +412,19 @@ def resource_model(request, pk):
     """Модель для 3D-просмотра. Скачивание исходного файла идёт по своему адресу."""
     resource = get_object_or_404(Resource, pk=pk)
     return FileResponse(resource.stl.open("rb"), content_type="model/stl")
+
+
+def resource_cutter(request, pk):
+    """Вырез элемента: для 3D-просмотра, а с параметром download — для скачивания."""
+    resource = get_object_or_404(Resource, pk=pk)
+    if not resource.cutter:
+        raise Http404("У ресурса нет выреза.")
+    return FileResponse(
+        resource.cutter.open("rb"),
+        as_attachment="download" in request.GET,
+        filename=resource.cutter_original_name,
+        content_type="model/stl",
+    )
 
 
 def resource_preview(request, pk):

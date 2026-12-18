@@ -151,6 +151,12 @@ button:hover, select:hover { border-color: #6c9982; }
 .tabs a { padding: 11px 14px; border-radius: 9px; }
 .tabs a:hover { background: var(--soft); color: var(--soft-text); }
 .tabs a.on { background: #22664e; color: white; }
+/* Вкладки окна просмотра: кнопки, а не ссылки. */
+.tabs[hidden] { display: none; }
+.stage .tabs { margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.tabs button { padding: 7px 14px; border: 0; border-radius: 9px; background: none; color: inherit; }
+.tabs button:hover { background: var(--soft); color: var(--soft-text); }
+.tabs button.on { background: #22664e; color: white; }
 
 /* Карточки */
 .grid {

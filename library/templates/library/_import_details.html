@@ -1,6 +1,16 @@
+{% load library_format %}
 {% if error %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
 {% if check %}
 {% include "library/_stl_report.html" %}
+
+{% if cutter %}
+<dl class="facts">
+  <dt>Вырез</dt>
+  <dd>{{ cutter.report.size_mm.0|mm }} × {{ cutter.report.size_mm.1|mm }} × {{ cutter.report.size_mm.2|mm }} мм · треугольников: {{ cutter.report.triangle_count }}</dd>
+</dl>
+{% if cutter_warnings %}<ul class="warnings">{% for warning in cutter_warnings %}<li>Вырез: {{ warning }}</li>{% endfor %}</ul>{% endif %}
+<p class="muted">Вырез сохраняется вместе с элементом в тех же координатах. В окне просмотра он на отдельной вкладке.</p>
+{% endif %}
 
 {% if check.duplicates %}
 <div class="alert notice">

@@ -16,6 +16,7 @@ urlpatterns = [
     path("library/<int:pk>/replace/", views.resource_replace, name="resource_replace"),
     path("library/<int:pk>/replace/check/", views.resource_replace_check, name="resource_replace_check"),
     path("library/<int:pk>/model.stl", views.resource_model, name="resource_model"),
+    path("library/<int:pk>/cutter.stl", views.resource_cutter, name="resource_cutter"),
     path("library/<int:pk>/preview.png", views.resource_preview, name="resource_preview"),
     path("library/<int:pk>/download/", views.resource_download, name="resource_download"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),

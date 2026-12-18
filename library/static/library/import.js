@@ -6,6 +6,7 @@ import { syncCollections } from "./tile-fields.js";
 
 const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
+const cutterInput = document.getElementById("import-cutter");
 const previewInput = document.getElementById("import-preview");
 const details = document.getElementById("import-details");
 const status = document.getElementById("import-viewer-status");
@@ -30,6 +31,11 @@ function sync() {
     block.hidden = !isTile;
     block.disabled = !isTile;
   }
+  if (cutterInput) {
+    // Отключённое поле не уходит на сервер: у плитки выреза нет.
+    cutterInput.disabled = isTile;
+    cutterInput.closest("label").hidden = isTile;
+  }
   syncCollections(details);
   const save = details.querySelector("#import-save");
   if (save) {
@@ -44,12 +50,62 @@ let batchMode = false;
 let shown = null;
 let queue = Promise.resolve();
 
-function show(geometry) {
-  if (geometry) viewer.show(geometry);
-  else viewer.clear();
-  shown?.dispose();
-  shown = geometry;
+// Элемент и его вырез показываются на отдельных вкладках окна просмотра.
+// Превью рисуется только по элементу.
+const tabs = document.getElementById("viewer-tabs");
+let cutter = null;
+let tab = "element";
+
+function activeCutter() {
+  return cutterInput && !cutterInput.disabled ? cutter : null;
 }
+
+function refreshViewer() {
+  const hasCutter = Boolean(shown && activeCutter());
+  if (!hasCutter) tab = "element";
+  if (tabs) {
+    tabs.hidden = !hasCutter;
+    for (const button of tabs.querySelectorAll("button")) {
+      button.classList.toggle("on", button.dataset.model === tab);
+    }
+  }
+  if (!shown) viewer.clear();
+  else viewer.show(tab === "cutter" ? cutter : shown);
+}
+
+function show(geometry) {
+  const previous = shown;
+  shown = geometry;
+  refreshViewer();
+  previous?.dispose();
+}
+
+tabs?.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-model]");
+  if (!button) return;
+  tab = button.dataset.model;
+  refreshViewer();
+});
+
+cutterInput?.addEventListener("change", async () => {
+  const file = cutterInput.files[0];
+  let parsed = null;
+  try {
+    if (file) parsed = parseSTL(await file.arrayBuffer());
+  } catch (error) {
+    // Причину отказа назовёт сервер при проверке.
+  }
+  if (cutterInput.files[0] !== file) {
+    parsed?.dispose();
+    return;
+  }
+  const previous = cutter;
+  cutter = parsed;
+  // Только что выбранный вырез сразу виден на своей вкладке.
+  if (cutter && shown) tab = "cutter";
+  refreshViewer();
+  previous?.dispose();
+});
 
 function summarize() {
   const rows = details.querySelectorAll("#batch-files li");
@@ -121,7 +177,8 @@ async function prepareBatch(files, current) {
   start.addEventListener("click", async () => {
     const form = fileInput.form;
     if (!form.reportValidity()) return;
-    const common = [...new FormData(form)].filter(([name]) => name !== "stl" && name !== "preview");
+    // Вырез относится к одному элементу, набору файлов его не раздаём.
+    const common = [...new FormData(form)].filter(([name]) => !["stl", "preview", "cutter"].includes(name));
     for (const row of rows) row.common = common;
     start.hidden = true;
     const locked = [fileInput, kind, details.querySelector("#batch-fields")];
@@ -142,6 +199,8 @@ async function prepareBatch(files, current) {
 // В режиме нескольких файлов HTMX не должен отправлять форму: ни на проверку, ни на сохранение.
 fileInput.form.addEventListener("htmx:beforeRequest", (event) => {
   if (batchMode) event.preventDefault();
+  // Вырез выбран раньше модели: проверять пока нечего, он уйдёт вместе с ней.
+  if (event.target === cutterInput && !fileInput.files.length) event.preventDefault();
 });
 
 // Этот обработчик должен сработать раньше запроса HTMX на проверку файла,
@@ -173,6 +232,9 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
-kind?.addEventListener("change", sync);
+kind?.addEventListener("change", () => {
+  sync();
+  refreshViewer();
+});
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);

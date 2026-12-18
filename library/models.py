@@ -121,6 +121,13 @@ class Resource(NamedModel):
     geometry_report = models.JSONField("результаты проверки", default=dict)
     preview = models.FileField("превью", upload_to="previews/")
 
+    # Только для элементов: объём, который вычитают из плитки перед установкой элемента.
+    # Лежит в тех же координатах, что и STL элемента, и хранится так же байт в байт.
+    cutter = models.FileField("вырез", upload_to="cutters/", blank=True)
+    cutter_original_name = models.CharField("исходное имя файла выреза", max_length=255, blank=True)
+    cutter_sha256 = models.CharField("SHA-256 выреза", max_length=64, blank=True)
+    cutter_report = models.JSONField("результаты проверки выреза", default=dict, blank=True)
+
     # Только для плиток. У элемента связей с техническими группами нет.
     technical_group = models.ForeignKey(
         TechnicalGroup,
@@ -148,7 +155,7 @@ class Resource(NamedModel):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(kind="tile", technical_group__isnull=False, cell_shape="rectangle")
+                    Q(kind="tile", technical_group__isnull=False, cell_shape="rectangle", cutter="")
                     | Q(
                         kind="element",
                         technical_group__isnull=True,
@@ -158,7 +165,7 @@ class Resource(NamedModel):
                 ),
                 name="resource_tile_fields_match_kind",
                 violation_error_message=(
-                    "Плитке нужны техническая группа и форма клетки. "
+                    "Плитке нужны техническая группа и форма клетки, выреза у неё нет. "
                     "У элемента нет группы, формы клетки и признака шаблона."
                 ),
             ),
@@ -176,3 +183,7 @@ class Resource(NamedModel):
     @property
     def geometry_warnings(self):
         return [geometry.warning_text(**w) for w in self.geometry_report.get("warnings", [])]
+
+    @property
+    def cutter_warnings(self):
+        return [geometry.warning_text(**w) for w in self.cutter_report.get("warnings", [])]

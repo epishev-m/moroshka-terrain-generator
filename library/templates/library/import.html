@@ -25,11 +25,20 @@
                  data-item-url="{% url 'library:resource_import_item' %}"
                  hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
         </label>
+        <label id="import-cutter-field"{% if kind != "element" %} hidden{% endif %}>Вырез, необязательно
+          <input type="file" name="cutter" id="import-cutter" accept=".stl"{% if kind != "element" %} disabled{% endif %}
+                 hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
+          <small>Объём, который вычитают из плитки перед установкой элемента. Файл в тех же координатах, что и элемент.</small>
+        </label>
         <input type="file" name="preview" id="import-preview" hidden>
         <p class="muted htmx-indicator">Проверяем файл…</p>
         <div id="import-details"></div>
       </form>
       <div class="panel stage">
+        <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра" hidden>
+          <button type="button" data-model="element" class="on">Элемент</button>
+          <button type="button" data-model="cutter">Вырез</button>
+        </nav>
         <div id="import-viewer" class="viewer"></div>
         <p class="muted" id="import-viewer-status">Модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
       </div>
