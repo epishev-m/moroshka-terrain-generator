@@ -56,6 +56,8 @@ export function createViewer(container) {
   renderer.setPixelRatio(window.devicePixelRatio);
   container.append(renderer.domElement);
   const camera = new THREE.PerspectiveCamera();
+  // OrbitControls запоминает вертикаль камеры при создании и вращает вокруг неё.
+  camera.up.copy(UP);
   const controls = new OrbitControls(camera, renderer.domElement);
   let scene = null;
   let geometry = null;
