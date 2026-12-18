@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "properties": {
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plate",
+              "armor",
+              "disc",
+              "ring",
+              "bolt",
+              "vent",
+              "ribs",
+              "pipe"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "rise": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "x",
+          "y",
+          "w",
+          "h",
+          "rise"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "elements"
+  ],
+  "additionalProperties": false
+}
