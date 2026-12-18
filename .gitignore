@@ -2,6 +2,8 @@
 __pycache__/
 private/
 out/
+data/
+*.sqlite3
 *.stl
 *.3mf
 *.step

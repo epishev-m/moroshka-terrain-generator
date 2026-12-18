@@ -1,7 +1,20 @@
 # TerrainFlow
 
-Use this repository to extend a local, repeatable workflow for original miniature walls. Read README.md and style.md. Test with python -m unittest -v. When testing the AI boundary, use a stub unless a live call is requested.
+TerrainFlow is a local web library of original 3D terrain models for tabletop games and 3D printing. Read README.md, docs/library.md and docs/plan.md before changing anything. The mockup mockups/library.html sets the agreed interface and filter behaviour.
 
-Keep the CAD engine deterministic. A design is numeric JSON. Do not execute code from a recipe. Change a single design by creating a new name and passing --base. Preserve any previous recipes. A new motif needs schema.json, flow.prompt, geometry.decorate and tests. Keep connector geometry and the decorative surface separate. Geometry changes invalidate the mechanical test fingerprint.
+## Stack
 
-Use local measurements for mating dimensions. Never infer socket offsets from nominal pitch or thumbnails. Do not add vendor meshes to the repository or to model prompts. Original templates live outside version control. Use synthetic shapes for automated tests. Only record a physical test if the operator actually reports one. Report the difference between CAD checks and verified print fit.
+Python 3.12, Django, Django templates with HTMX, Three.js, SQLite, trimesh with numpy and scipy, PyMeshLab for self-intersections. Dependencies are managed with uv. The section «Стек и архитектура» in docs/plan.md is the source of truth. Do not add technologies outside it, a Node build step or a task queue without the user's approval.
+
+Test with `uv run python manage.py test`. Use synthetic meshes built in code. Do not install packages or run benchmarks the user did not ask for.
+
+## Rules
+
+- Keep geometry analysis in a package that does not import Django. It takes STL bytes and returns a report.
+- Store an uploaded STL byte for byte. Never rewrite, repair, recentre or rescale a stored file. Centre the model only in the viewer and the preview.
+- Put library rules in service functions that run in a transaction. Keep views thin. Cover each acceptance scenario in docs/library.md with a test.
+- Keep `data/` with the database, STL files and previews out of Git.
+- Do not add vendor meshes to the repository, tests or model prompts. Original templates live outside version control.
+- Take mating dimensions from local measurements only. Never infer socket offsets from nominal pitch or thumbnails.
+- CAD checks do not confirm physical fit. Record a print result only when the operator reports one, and state the difference between CAD checks and verified print fit.
+- archive/terrainflow-v1 is reference material. Its own rules are in archive/terrainflow-v1/AGENTS.md. style.md describes the design style for future generation and is not needed for library work.
