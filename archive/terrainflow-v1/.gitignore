@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+private/
+out/
+*.stl
+*.3mf
+*.step
+*.stp
+decor/original/
+decor/custom/
