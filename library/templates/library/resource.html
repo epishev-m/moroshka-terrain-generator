@@ -1,11 +1,25 @@
 {% extends "library/base.html" %}
-{% load library_format %}
+{% load static library_format %}
+{% block head %}
+<script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
+<script type="module" src="{% static 'library/resource.js' %}"></script>
+{% endblock %}
 {% block body %}
 <main class="workspace">
   <section class="content">
     <div class="row"><h1>{{ resource.name }}</h1><a class="button" href="{% url 'library:catalog' %}">← В каталог</a></div>
     <div class="split">
       <div>
+        {% if mode == "edit" %}
+        <form id="resource-form" class="edit" method="post" action="{% url 'library:resource_detail' resource.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="update">
+          {% if error %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
+          {% include "library/_resource_fields.html" %}
+          {% if resource.is_tile and resource.collections.all %}<p class="muted">Сменить техническую группу можно только у плитки без коллекций. Сначала снимите отметки коллекций и сохраните.</p>{% endif %}
+          <div class="actions"><button class="primary">Сохранить</button><a href="{% url 'library:resource_detail' resource.pk %}">Отмена</a></div>
+        </form>
+        {% else %}
         <dl class="facts">
           <dt>Тип</dt><dd>{{ resource.get_kind_display }}{% if resource.is_tile %} · 1×1{% endif %}{% if resource.is_template %} · шаблон{% endif %}</dd>
           <dt>ID</dt><dd>{{ resource.pk }}</dd>
@@ -20,6 +34,20 @@
           <dt>Файл</dt><dd><a class="link" href="{% url 'library:resource_download' resource.pk %}">{{ resource.stl_original_name }}</a></dd>
         </dl>
         {% if resource.description %}<p>{{ resource.description }}</p>{% endif %}
+        {% if mode == "delete" %}
+        <form method="post" action="{% url 'library:resource_detail' resource.pk %}" class="alert">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="delete">
+          <p>Удалить «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с коллекциями и тегами будут удалены. Корзины нет.</p>
+          <div class="actions"><button class="danger">Удалить</button><a href="{% url 'library:resource_detail' resource.pk %}">Отмена</a></div>
+        </form>
+        {% else %}
+        <div class="actions">
+          <a href="?mode=edit">Изменить</a>
+          <a href="{% url 'library:resource_replace' resource.pk %}">Заменить STL</a>
+          <a href="?mode=delete">Удалить</a>
+        </div>
+        {% endif %}
         <h2>Проверка геометрии</h2>
         {% if resource.geometry_warnings %}
         <ul class="warnings">{% for warning in resource.geometry_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
@@ -27,8 +55,14 @@
         <p class="muted">Замечаний нет.</p>
         {% endif %}
         <p class="muted">Габариты измерены по файлу, единицы считаем миллиметрами. Проверки CAD не подтверждают физическую посадку деталей.</p>
+        {% endif %}
       </div>
-      <div class="art large"><img src="{% url 'library:resource_preview' resource.pk %}" alt="Превью «{{ resource.name }}»"></div>
+      <div>
+        <div id="resource-viewer" class="viewer" data-model="{% url 'library:resource_model' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}">
+          <img src="{% url 'library:resource_preview' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" alt="Превью «{{ resource.name }}»">
+        </div>
+        <p class="muted" id="resource-viewer-status">Загружаем модель для 3D-просмотра…</p>
+      </div>
     </div>
   </section>
 </main>

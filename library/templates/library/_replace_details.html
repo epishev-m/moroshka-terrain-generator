@@ -1,0 +1,20 @@
+{% if error %}<p class="alert" role="alert">{{ error.message }} Ресурс не изменён.</p>{% endif %}
+{% if check %}
+{% include "library/_stl_report.html" %}
+
+{% if same_file %}
+<p class="alert notice">Содержимое файла совпадает с текущим STL ресурса.</p>
+{% endif %}
+{% if duplicates %}
+<div class="alert notice">
+  <p>Файл с таким содержимым уже есть у других ресурсов:</p>
+  <ul>{% for duplicate in duplicates %}<li><a class="link" href="{% url 'library:resource_detail' duplicate.pk %}">{{ duplicate.name }}</a> · {{ duplicate.get_kind_display }} · ID {{ duplicate.pk }}</li>{% endfor %}</ul>
+  <p>Замену это не запрещает.</p>
+</div>
+{% endif %}
+
+<div class="actions">
+  <button id="import-save" class="primary">Заменить STL</button>
+  <small id="import-save-hint">Кнопка станет доступна, когда будет готово превью.</small>
+</div>
+{% endif %}

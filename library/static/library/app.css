@@ -218,6 +218,9 @@ a.card { display: block; }
   background: radial-gradient(#d5d9d4 .85px, transparent 1px) 0 0 / 14px 14px, #eaede8;
 }
 .viewer canvas { display: block; }
+.viewer img { width: 100%; height: 100%; object-fit: contain; display: block; }
+form.alert { margin: 0 0 16px; }
+form.alert p { margin: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0 0 16px; }
 .facts dt { color: #61736b; }
 .facts dd { margin: 0; }

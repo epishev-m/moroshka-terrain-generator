@@ -1,4 +1,7 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
+import { syncCollections } from "./tile-fields.js";
+
+// Скрипт обслуживает импорт и замену STL. На странице замены нет выбора типа и полей ресурса.
 
 const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
@@ -21,17 +24,12 @@ function setPreview(blob) {
 }
 
 function sync() {
-  const isTile = kind.value === "tile";
+  const isTile = !kind || kind.value === "tile";
   for (const block of details.querySelectorAll("[data-tile-only]")) {
     block.hidden = !isTile;
     block.disabled = !isTile;
   }
-  const group = details.querySelector("[name=technical_group_id]");
-  for (const label of details.querySelectorAll("[data-group]")) {
-    const match = Boolean(group) && label.dataset.group === group.value;
-    label.hidden = !match;
-    if (!match) label.querySelector("input").checked = false;
-  }
+  syncCollections(details);
   const save = details.querySelector("#import-save");
   if (save) {
     save.disabled = !previewReady;
@@ -62,6 +60,6 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
-kind.addEventListener("change", sync);
+kind?.addEventListener("change", sync);
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);

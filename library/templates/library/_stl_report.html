@@ -1,0 +1,14 @@
+{% load library_format %}
+<dl class="facts">
+  <dt>Габариты</dt>
+  <dd>{{ check.report.size_mm.0|mm }} × {{ check.report.size_mm.1|mm }} × {{ check.report.size_mm.2|mm }} мм</dd>
+  <dt>Треугольников</dt>
+  <dd>{{ check.report.triangle_count }}</dd>
+</dl>
+{% if warnings %}
+<ul class="warnings">{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+<p class="muted">Сохранить модель можно. Геометрия останется как в файле.</p>
+{% else %}
+<p class="muted">Проверка геометрии замечаний не нашла.</p>
+{% endif %}
+<p class="muted">Единицы файла считаем миллиметрами. Проверки CAD не подтверждают физическую посадку деталей.</p>

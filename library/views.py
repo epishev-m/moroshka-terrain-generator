@@ -188,12 +188,120 @@ def resource_import(request):
     return response
 
 
+def _edit_fields(resource, post=None):
+    """Поля формы правки: из отклонённой отправки или из самого ресурса."""
+    if post is not None:
+        return {
+            "name": post.get("name", ""),
+            "values": post,
+            "chosen_tags": set(post.getlist("tags")),
+            "chosen_collections": set(post.getlist("collections")),
+        }
+    return {
+        "name": resource.name,
+        "values": {
+            "description": resource.description,
+            "technical_group_id": str(resource.technical_group_id or ""),
+            "is_template": resource.is_template,
+        },
+        "chosen_tags": {str(tag.pk) for tag in resource.tags.all()},
+        "chosen_collections": {str(collection.pk) for collection in resource.collections.all()},
+    }
+
+
 def resource_detail(request, pk):
-    resource = get_object_or_404(
-        Resource.objects.select_related("technical_group").prefetch_related("tags__group", "collections"),
-        pk=pk,
+    """Карточка ресурса. Режим из адреса открывает форму правки или подтверждение удаления."""
+    resources = Resource.objects.select_related("technical_group").prefetch_related(
+        "tags__group", "collections"
     )
-    return render(request, "library/resource.html", {"resource": resource, "crumb": "Библиотека"})
+    resource = get_object_or_404(resources, pk=pk)
+    mode = request.GET.get("mode", "")
+    draft = error = None
+    if request.method == "POST":
+        post = request.POST
+        action = post.get("action")
+        if action not in ("update", "delete"):
+            return HttpResponseBadRequest("Неизвестное действие.")
+        try:
+            if action == "delete":
+                services.delete_resource(pk)
+                return redirect("library:catalog")
+            services.update_resource(
+                pk,
+                name=post.get("name"),
+                description=post.get("description", ""),
+                tag_ids=post.getlist("tags"),
+                technical_group_id=post.get("technical_group_id"),
+                collection_ids=post.getlist("collections"),
+                is_template=post.get("is_template") == "1",
+            )
+        except Resource.DoesNotExist:
+            raise Http404("Ресурс не найден.") from None
+        except LibraryError as failure:
+            mode, draft, error = "edit", post, failure
+        else:
+            return redirect("library:resource_detail", pk=pk)
+    context = {"resource": resource, "crumb": "Библиотека", "mode": mode, "error": error}
+    if mode == "edit":
+        context.update(
+            _edit_fields(resource, draft),
+            tag_groups=TagGroup.objects.prefetch_related("tags"),
+            groups=TechnicalGroup.objects.prefetch_related("collections"),
+        )
+    return render(request, "library/resource.html", context)
+
+
+def _replace_details(request, resource, check=None, error=None):
+    context = {"resource": resource, "check": check, "error": error}
+    if check:
+        context.update(
+            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+            same_file=check.sha256 == resource.stl_sha256,
+            duplicates=[d for d in check.duplicates if d.pk != resource.pk],
+        )
+    return render(request, "library/_replace_details.html", context)
+
+
+@require_POST
+def resource_replace_check(request, pk):
+    resource = get_object_or_404(Resource, pk=pk)
+    try:
+        _, stl_bytes = _uploaded_stl(request)
+        check = services.check_stl(stl_bytes)
+    except LibraryError as error:
+        return _replace_details(request, resource, error=error)
+    return _replace_details(request, resource, check)
+
+
+def resource_replace(request, pk):
+    """Замена STL устроена как импорт: проверка при выборе файла, сохранение через HTMX."""
+    resource = get_object_or_404(Resource, pk=pk)
+    if request.method != "POST":
+        context = {"resource": resource, "crumb": "Библиотека"}
+        return render(request, "library/replace.html", context)
+    try:
+        file_name, stl_bytes = _uploaded_stl(request)
+        check = services.check_stl(stl_bytes)
+    except LibraryError as error:
+        return _replace_details(request, resource, error=error)
+    preview = request.FILES.get("preview")
+    try:
+        services.replace_stl(
+            pk, check, stl_name=file_name, preview_png=preview.read() if preview else b""
+        )
+    except Resource.DoesNotExist:
+        raise Http404("Ресурс не найден.") from None
+    except LibraryError as error:
+        return _replace_details(request, resource, check, error)
+    response = HttpResponse()
+    response["HX-Redirect"] = reverse("library:resource_detail", args=[pk])
+    return response
+
+
+def resource_model(request, pk):
+    """Модель для 3D-просмотра. Скачивание исходного файла идёт по своему адресу."""
+    resource = get_object_or_404(Resource, pk=pk)
+    return FileResponse(resource.stl.open("rb"), content_type="model/stl")
 
 
 def resource_preview(request, pk):

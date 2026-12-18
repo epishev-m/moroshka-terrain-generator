@@ -1,19 +1,6 @@
-{% load library_format %}
 {% if error %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
 {% if check %}
-<dl class="facts">
-  <dt>Габариты</dt>
-  <dd>{{ check.report.size_mm.0|mm }} × {{ check.report.size_mm.1|mm }} × {{ check.report.size_mm.2|mm }} мм</dd>
-  <dt>Треугольников</dt>
-  <dd>{{ check.report.triangle_count }}</dd>
-</dl>
-{% if warnings %}
-<ul class="warnings">{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
-<p class="muted">Сохранить модель можно. Геометрия останется как в файле.</p>
-{% else %}
-<p class="muted">Проверка геометрии замечаний не нашла.</p>
-{% endif %}
-<p class="muted">Единицы файла считаем миллиметрами. Проверки CAD не подтверждают физическую посадку деталей.</p>
+{% include "library/_stl_report.html" %}
 
 {% if check.duplicates %}
 <div class="alert notice">
@@ -24,37 +11,7 @@
 </div>
 {% endif %}
 
-<label>Название <input type="text" name="name" required maxlength="200" value="{{ name }}"></label>
-<label>Описание <textarea name="description" rows="3">{{ values.description }}</textarea></label>
-
-<fieldset data-tile-only>
-  <label>Техническая группа
-    <select name="technical_group_id" required>
-      <option value="">Выберите группу…</option>
-      {% for group in groups %}<option value="{{ group.id }}"{% if values.technical_group_id == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>{% endfor %}
-    </select>
-  </label>
-  {% if not groups %}<p class="muted">Технических групп пока нет. <a class="link" href="{% url 'library:admin_groups' %}">Создайте группу</a> и выберите файл заново.</p>{% endif %}
-  <div class="choices">
-    <span>Коллекции</span>
-    {% for group in groups %}{% for collection in group.collections.all %}
-    <label class="check" data-group="{{ group.id }}"><input type="checkbox" name="collections" value="{{ collection.id }}"{% if collection.id|stringformat:"s" in chosen_collections %} checked{% endif %}>{{ collection.name }}</label>
-    {% endfor %}{% endfor %}
-    <small>Показаны коллекции выбранной группы. Плитку можно оставить без коллекции.</small>
-  </div>
-  <label class="check"><input type="checkbox" name="is_template" value="1"{% if values.is_template %} checked{% endif %}>Шаблон</label>
-</fieldset>
-
-{% for tag_group in tag_groups %}
-{% if tag_group.tags.all %}
-<div class="choices">
-  <span>{{ tag_group.name }}</span>
-  {% for tag in tag_group.tags.all %}
-  <label class="check"><input type="checkbox" name="tags" value="{{ tag.id }}"{% if tag.id|stringformat:"s" in chosen_tags %} checked{% endif %}>{{ tag.name }}</label>
-  {% endfor %}
-</div>
-{% endif %}
-{% endfor %}
+{% include "library/_resource_fields.html" %}
 
 <div class="actions">
   <button id="import-save" class="primary">{% if check.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>

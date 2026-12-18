@@ -1,0 +1,37 @@
+{% extends "library/base.html" %}
+{% load static library_format %}
+{% block head %}
+<script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
+<script type="module" src="{% static 'library/import.js' %}"></script>
+{% endblock %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+    <div class="row"><h1>Замена STL</h1><a class="button" href="{% url 'library:resource_detail' resource.pk %}">← В карточку</a></div>
+    <div class="split">
+      {# Идентификаторы полей те же, что на странице импорта: обе страницы обслуживает import.js. #}
+      <form id="import-form" class="edit" method="post" enctype="multipart/form-data"
+            hx-post="{% url 'library:resource_replace' resource.pk %}" hx-target="#import-details" hx-encoding="multipart/form-data">
+        {% csrf_token %}
+        <dl class="facts">
+          <dt>Ресурс</dt><dd>{{ resource.name }} · ID {{ resource.pk }}</dd>
+          <dt>Текущий файл</dt><dd>{{ resource.stl_original_name }}</dd>
+          <dt>Текущие габариты</dt><dd>{{ resource.size_x_mm|mm }} × {{ resource.size_y_mm|mm }} × {{ resource.size_z_mm|mm }} мм</dd>
+        </dl>
+        <p class="muted">Название, описание, теги и коллекции сохранятся. Габариты, проверки и превью обновятся, прежний файл будет удалён. История версий не ведётся.</p>
+        <label>Новый файл STL
+          <input type="file" name="stl" id="import-stl" accept=".stl" required
+                 hx-post="{% url 'library:resource_replace_check' resource.pk %}" hx-trigger="change">
+        </label>
+        <input type="file" name="preview" id="import-preview" hidden>
+        <p class="muted htmx-indicator">Проверяем файл…</p>
+        <div id="import-details"></div>
+      </form>
+      <div>
+        <div id="import-viewer" class="viewer"></div>
+        <p class="muted" id="import-viewer-status">Новая модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}

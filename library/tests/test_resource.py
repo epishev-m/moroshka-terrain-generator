@@ -257,3 +257,209 @@ class DeleteResourceTests(ResourceCase):
     def test_missing_resource_raises_does_not_exist(self):
         with self.assertRaises(Resource.DoesNotExist):
             services.delete_resource(999)
+
+
+class ResourcePageTests(ResourceCase):
+    def url(self, resource, name="resource_detail"):
+        return reverse(f"library:{name}", args=[resource.pk])
+
+    def post_update(self, resource, **changes):
+        data = {
+            "action": "update",
+            "name": resource.name,
+            "description": resource.description,
+            "technical_group_id": resource.technical_group_id or "",
+            "tags": [tag.pk for tag in resource.tags.all()],
+            "collections": [collection.pk for collection in resource.collections.all()],
+            **changes,
+        }
+        return self.client.post(self.url(resource), data)
+
+    def test_card_has_viewer_actions_and_measured_size_without_inputs(self):
+        tile = self.make()
+        card = self.client.get(self.url(tile))
+        self.assertContains(card, 'id="resource-viewer"')
+        self.assertContains(card, f"{self.url(tile, 'resource_model')}?v={tile.stl_sha256[:12]}")
+        self.assertContains(card, "resource.js")
+        self.assertContains(card, "49,8 × 49,8 × 5 мм")
+        self.assertContains(card, "?mode=edit")
+        self.assertContains(card, "?mode=delete")
+        self.assertContains(card, self.url(tile, "resource_replace"))
+        self.assertNotContains(card, "<input")
+
+    def test_model_address_returns_stored_bytes_inline(self):
+        tile = self.make()
+        response = self.client.get(self.url(tile, "resource_model"))
+        self.assertEqual(b"".join(response.streaming_content), box_stl())
+        self.assertNotIn("attachment", response.get("Content-Disposition", ""))
+
+    def test_edit_form_shows_current_values_and_no_size_inputs(self):
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        tile = self.make(name="Кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk], is_template=True)
+
+        form = self.client.get(self.url(tile), {"mode": "edit"})
+
+        self.assertContains(form, 'value="Кладка"')
+        self.assertContains(form, f'<option value="{self.standard.pk}" selected>')
+        self.assertContains(form, f'name="collections" value="{self.crypt.pk}" checked')
+        self.assertNotContains(form, f'name="collections" value="{self.catacombs.pk}" checked')
+        self.assertContains(form, f'name="tags" value="{tag.pk}" checked')
+        self.assertContains(form, 'name="is_template" value="1" checked')
+        self.assertNotContains(form, "size_")
+
+    def test_element_form_has_no_tile_fields(self):
+        hatch = self.make(kind=Resource.Kind.ELEMENT, name="Люк")
+        form = self.client.get(self.url(hatch), {"mode": "edit"})
+        self.assertNotContains(form, "technical_group_id")
+        self.assertNotContains(form, "is_template")
+
+        self.post_update(hatch, name="Ревизионный люк")
+        hatch.refresh_from_db()
+        self.assertEqual(hatch.name, "Ревизионный люк")
+
+    def test_update_saves_and_returns_to_the_card(self):
+        tile = self.make()
+        response = self.post_update(
+            tile, name="Кладка", description="Сырой камень", collections=[self.crypt.pk], is_template="1"
+        )
+        self.assertRedirects(response, self.url(tile))
+        card = self.client.get(self.url(tile))
+        self.assertContains(card, "Кладка")
+        self.assertContains(card, "Сырой камень")
+        self.assertContains(card, "Склеп")
+        self.assertContains(card, "шаблон")
+
+    def test_blocked_group_change_reopens_the_form_with_reason_and_entered_values(self):
+        """Сценарий: сменить группу плитки, пока она входит в коллекцию."""
+        tile = self.make(collection_ids=[self.crypt.pk])
+
+        response = self.post_update(
+            tile, name="Новое имя", technical_group_id=self.compact.pk, collections=[]
+        )
+
+        self.assertContains(response, "нельзя сменить")
+        self.assertContains(response, 'value="Новое имя"')
+        self.assertContains(response, f'<option value="{self.compact.pk}" selected>')
+        tile.refresh_from_db()
+        self.assertEqual((tile.name, tile.technical_group), ("Плита", self.standard))
+        self.assertEqual(list(tile.collections.all()), [self.crypt])
+
+    def test_delete_asks_first_and_cancel_keeps_the_resource(self):
+        """Сценарий: отменить удаление, затем повторить и подтвердить."""
+        tile = self.make(collection_ids=[self.catacombs.pk, self.crypt.pk])
+        files = self.stored_files()
+
+        confirm = self.client.get(self.url(tile), {"mode": "delete"})
+        self.assertContains(confirm, "Удалить «Плита» из библиотеки?")
+        self.assertContains(confirm, 'name="action" value="delete"')
+        # Отмена — это ссылка на карточку: запроса на удаление нет.
+        self.assertContains(self.client.get(self.url(tile)), "Плита")
+        self.assertTrue(Resource.objects.filter(pk=tile.pk).exists())
+        self.assertEqual(self.stored_files(), files)
+
+        response = self.client.post(self.url(tile), {"action": "delete"})
+
+        self.assertRedirects(response, reverse("library:catalog"))
+        self.assertFalse(Resource.objects.exists())
+        self.assertEqual(self.stored_files(), [])
+        self.assertEqual(self.client.get(self.url(tile)).status_code, 404)
+        for collection in (self.catacombs, self.crypt):
+            page = self.client.get(reverse("library:catalog"), {"collection": collection.pk})
+            self.assertNotContains(page, "Плита")
+
+    def test_unknown_action_and_missing_resource(self):
+        tile = self.make()
+        self.assertEqual(self.client.post(self.url(tile), {"action": "explode"}).status_code, 400)
+        for name in ("resource_detail", "resource_replace", "resource_model"):
+            self.assertEqual(self.client.get(reverse(f"library:{name}", args=[999])).status_code, 404)
+
+
+class ReplacePageTests(ResourceCase):
+    def upload(self, resource, name, stl_bytes, preview=NEW_PNG, file_name="new.stl"):
+        data = {}
+        if stl_bytes is not None:
+            data["stl"] = SimpleUploadedFile(file_name, stl_bytes)
+        if preview:
+            data["preview"] = SimpleUploadedFile("preview.png", preview)
+        return self.client.post(reverse(f"library:{name}", args=[resource.pk]), data)
+
+    def test_page_shows_current_file_and_loads_viewer_script(self):
+        tile = self.make()
+        page = self.client.get(reverse("library:resource_replace", args=[tile.pk]))
+        self.assertContains(page, "floor.stl")
+        self.assertContains(page, "49,8 × 49,8 × 5 мм")
+        self.assertContains(page, "import.js")
+
+    def test_check_shows_new_size_and_warnings_without_changing_the_resource(self):
+        tile = self.make()
+        before = self.snapshot(tile)
+
+        response = self.upload(tile, "resource_replace_check", problem_stl("open_surface"))
+
+        self.assertContains(response, "10 × 10 × 10 мм")
+        self.assertContains(response, "Поверхность не замкнута")
+        self.assertContains(response, "Заменить STL")
+        self.assertEqual(self.snapshot(tile), before)
+
+    def test_check_tells_about_same_content_and_other_resources(self):
+        tile = self.make(name="Первая")
+        other = self.make(box_stl(extents=(20, 20, 5)), name="Вторая")
+
+        same = self.upload(tile, "resource_replace_check", box_stl())
+        self.assertContains(same, "совпадает с текущим")
+        self.assertNotContains(same, "у других ресурсов")
+
+        taken = self.upload(tile, "resource_replace_check", box_stl(extents=(20, 20, 5)))
+        self.assertContains(taken, "у других ресурсов")
+        self.assertContains(taken, reverse("library:resource_detail", args=[other.pk]))
+
+    def test_rejected_files_show_reason_and_keep_everything(self):
+        """Сценарий: заменить STL нечитаемым файлом или файлом без геометрии."""
+        tile = self.make(problem_stl("normals"))
+        before = self.snapshot(tile)
+        card_before = self.client.get(reverse("library:resource_detail", args=[tile.pk])).content
+
+        for data, reason in (
+            (b"not an stl", "не удалось прочитать"),
+            (EMPTY_STL, "нет геометрии"),
+            (None, "Выберите файл STL"),
+        ):
+            for name in ("resource_replace_check", "resource_replace"):
+                with self.subTest(reason=reason, name=name):
+                    response = self.upload(tile, name, data)
+                    self.assertContains(response, reason)
+                    self.assertContains(response, "Ресурс не изменён")
+                    self.assertNotIn("HX-Redirect", response)
+
+        self.assertEqual(self.snapshot(tile), before)
+        card = self.client.get(reverse("library:resource_detail", args=[tile.pk]))
+        self.assertEqual(card.content, card_before)
+        preview = self.client.get(reverse("library:resource_preview", args=[tile.pk]))
+        self.assertEqual(b"".join(preview.streaming_content), PNG)
+
+    def test_save_without_preview_is_refused(self):
+        tile = self.make()
+        before = self.snapshot(tile)
+        response = self.upload(tile, "resource_replace", box_stl(extents=(20, 20, 5)), preview=None)
+        self.assertContains(response, "Превью не получено")
+        self.assertEqual(self.snapshot(tile), before)
+
+    def test_save_redirects_to_the_same_card_with_new_data(self):
+        tile = self.make(collection_ids=[self.catacombs.pk, self.crypt.pk])
+        replacement = problem_stl("open_surface")
+
+        response = self.upload(tile, "resource_replace", replacement, file_name="Новая плита.stl")
+
+        card_url = reverse("library:resource_detail", args=[tile.pk])
+        self.assertEqual(response["HX-Redirect"], card_url)
+        card = self.client.get(card_url)
+        self.assertContains(card, "10 × 10 × 10 мм")
+        self.assertContains(card, "Поверхность не замкнута")
+        self.assertContains(card, "Новая плита.stl")
+        self.assertContains(card, "Катакомбы")
+        self.assertContains(card, "Склеп")
+        model = self.client.get(reverse("library:resource_model", args=[tile.pk]))
+        self.assertEqual(b"".join(model.streaming_content), replacement)
+        preview = self.client.get(reverse("library:resource_preview", args=[tile.pk]))
+        self.assertEqual(b"".join(preview.streaming_content), NEW_PNG)
+        self.assertEqual(len(self.stored_files()), 2)
