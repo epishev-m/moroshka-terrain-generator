@@ -1,4 +1,4 @@
-import { createViewer, parseSTL } from "./viewer.js";
+import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
 
 const form = document.getElementById("resource-form");
@@ -7,41 +7,36 @@ if (form) {
   form.addEventListener("change", () => syncCollections(form));
 }
 
-const container = document.getElementById("resource-viewer");
-const status = document.getElementById("resource-viewer-status");
-
-const tabs = document.getElementById("viewer-tabs");
-const HINT = "Модель центрируется только в кадре, файл не меняется. Вращение — левой кнопкой мыши, масштаб — колесом, сдвиг — правой кнопкой.";
-
-async function load(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return parseSTL(await response.arrayBuffer());
+// У выреза, перенесённого из полей модуля, превью нет: карточка рисует его
+// при первом открытии и отдаёт серверу.
+async function savePreview(container, geometry) {
+  try {
+    const data = new FormData();
+    data.set("csrfmiddlewaretoken", container.dataset.csrf);
+    data.set("preview", await renderPreview(geometry), "preview.png");
+    await fetch(container.dataset.previewUrl, { method: "POST", body: data });
+  } catch (error) {
+    // Без превью карточка работает, попытка повторится при следующем открытии.
+  }
 }
 
-// Пока модель не показана, в окне остаётся превью. Оно же остаётся при ошибке.
-try {
-  const models = { element: await load(container.dataset.model) };
-  const viewer = createViewer(container);
-  container.querySelector("img").remove();
-  viewer.show(models.element);
-  status.textContent = HINT;
-
-  // Вкладки есть только у элемента с вырезом. Вырез загружается при первом открытии.
-  tabs?.addEventListener("click", async (event) => {
-    const button = event.target.closest("button[data-model]");
-    if (!button) return;
-    const name = button.dataset.model;
-    try {
-      models[name] ??= await load(container.dataset[name]);
-    } catch (error) {
-      status.textContent = "Браузер не смог показать вырез в 3D.";
-      return;
-    }
-    for (const other of tabs.querySelectorAll("button")) other.classList.toggle("on", other === button);
-    viewer.show(models[name]);
-    status.textContent = HINT;
-  });
-} catch (error) {
-  status.textContent = "Браузер не смог показать модель в 3D. Показано превью.";
+async function open(container) {
+  const status = container.nextElementSibling;
+  const preview = container.querySelector("img");
+  try {
+    const response = await fetch(container.dataset.model);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const geometry = parseSTL(await response.arrayBuffer());
+    const viewer = createViewer(container);
+    preview?.remove();
+    viewer.show(geometry);
+    if (container.dataset.previewUrl) savePreview(container, geometry);
+  } catch (error) {
+    status.textContent = preview
+      ? "Браузер не смог показать модель в 3D. Показано превью."
+      : "Браузер не смог показать модель в 3D.";
+    status.hidden = false;
+  }
 }
+
+for (const container of document.querySelectorAll(".viewer[data-model]")) open(container);

@@ -3,57 +3,83 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from library import services
-from library.models import Resource
+from library.models import CatalogType, Resource
 from library.services import LibraryError
 
 from .test_import import EMPTY_STL, PNG, MediaCase, box_stl, problem_stl
+from .test_models import make_resource
 
 # Рамка лежит в координатах плитки, вырез выступает за её контур и поднимается выше.
 FRAME = box_stl(extents=(50.8, 50.8, 1.8), offset=(25.4, 25.4, 8.85))
 CUTTER = box_stl(extents=(51.8, 51.8, 3.95), offset=(25.4, 25.4, 10.023))
 OTHER_CUTTER = box_stl(extents=(40, 40, 2), offset=(25.4, 25.4, 9))
+CUTTER_PNG = services.PNG_SIGNATURE + b"cutter preview"
+
+
+def stored(resource):
+    with resource.stl.open("rb") as file:
+        return file.read()
 
 
 class CutterCase(MediaCase):
-    def make(self, cutter=CUTTER, kind=Resource.Kind.ELEMENT, **fields):
+    def make(self, cutter=CUTTER, kind=Resource.Kind.ELEMENT, stl=FRAME, **fields):
         defaults = dict(stl_name="frame_element.stl", preview_png=PNG, name="Рамка")
         if cutter:
-            fields.update(cutter_check=services.check_cutter(cutter), cutter_name="frame_cutter.stl")
-        return services.import_resource(services.check_stl(FRAME), kind=kind, **{**defaults, **fields})
+            defaults.update(
+                cutter_check=services.check_cutter(cutter),
+                cutter_name="frame_cutter.stl",
+                cutter_preview_png=CUTTER_PNG,
+            )
+        return services.import_resource(services.check_stl(stl), kind=kind, **{**defaults, **fields})
 
-    def cutter_bytes(self, resource):
-        with resource.cutter.open("rb") as stored:
-            return stored.read()
+    def make_cutter(self, stl=OTHER_CUTTER, name="Малый вырез"):
+        return self.make(cutter=None, kind=Resource.Kind.CUTTER, stl=stl, name=name)
 
 
 class CutterServiceTests(CutterCase):
-    def test_element_keeps_cutter_byte_for_byte_with_its_own_report(self):
-        """Сценарий: импортировать элемент с вырезом."""
-        element = self.make()
+    def test_module_import_creates_linked_cutter_resource(self):
+        """Сценарий: импортировать модуль с вырезом."""
+        module = self.make()
 
-        self.assertEqual(self.cutter_bytes(element), CUTTER)
-        with element.stl.open("rb") as stored:
-            self.assertEqual(stored.read(), FRAME)
-        self.assertEqual(element.cutter_original_name, "frame_cutter.stl")
-        self.assertEqual(element.cutter_sha256, services.check_stl(CUTTER).sha256)
-        self.assertEqual([round(v, 2) for v in element.cutter_report["size_mm"]], [51.8, 51.8, 3.95])
-        self.assertEqual([round(v, 1) for v in (element.size_x_mm, element.size_z_mm)], [50.8, 1.8])
-        self.assertEqual(len(self.stored_files()), 3)
+        cutter = module.cutter
+        self.assertEqual((cutter.kind, cutter.name), (Resource.Kind.CUTTER, "Рамка — вырез"))
+        self.assertEqual(cutter.catalog_type, CatalogType.CUTTERS)
+        self.assertEqual(stored(cutter), CUTTER)
+        self.assertEqual(stored(module), FRAME)
+        self.assertEqual(cutter.stl_original_name, "frame_cutter.stl")
+        self.assertEqual(cutter.stl_sha256, services.check_stl(CUTTER).sha256)
+        self.assertEqual(
+            [round(v, 2) for v in (cutter.size_x_mm, cutter.size_y_mm, cutter.size_z_mm)],
+            [51.8, 51.8, 3.95],
+        )
+        with cutter.preview.open("rb") as preview:
+            self.assertEqual(preview.read(), CUTTER_PNG)
+        self.assertEqual(list(cutter.modules.all()), [module])
+        self.assertEqual(Resource.objects.count(), 2)
+        self.assertEqual(len(self.stored_files()), 4)
 
-    def test_element_without_cutter_and_tile_that_drops_it(self):
-        bare = self.make(cutter=None)
-        self.assertFalse(bare.cutter)
-        self.assertEqual(bare.cutter_report, {})
+    def test_long_module_name_still_fits_cutter_name(self):
+        module = self.make(name="Р" * services.NAME_MAX_LENGTH)
+        self.assertEqual(len(module.cutter.name), services.NAME_MAX_LENGTH)
+        self.assertTrue(module.cutter.name.endswith(" — вырез"))
+
+    def test_cutter_file_is_taken_only_with_a_module(self):
+        self.assertIsNone(self.make(cutter=None).cutter)
 
         group = services.create_technical_group("Стандарт")
         tile = self.make(
             kind=Resource.Kind.TILE, technical_group_id=group.pk, name="Плита", allow_duplicate=True
         )
-        self.assertFalse(tile.cutter)
+        lone = self.make(kind=Resource.Kind.CUTTER, stl=OTHER_CUTTER, name="Вырез")
+        self.assertIsNone(tile.cutter)
+        self.assertIsNone(lone.cutter)
+        self.assertEqual(Resource.objects.filter(kind=Resource.Kind.CUTTER).count(), 1)
+
+    def test_module_with_cutter_needs_both_previews(self):
         with self.assertRaises(LibraryError):
-            services.set_cutter(tile.pk, services.check_cutter(CUTTER), stl_name="c.stl")
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Resource.objects.filter(pk=tile.pk).update(cutter="cutters/x.stl")
+            self.make(cutter_preview_png=b"")
+        self.assertFalse(Resource.objects.exists())
+        self.assertEqual(self.stored_files(), [])
 
     def test_unreadable_cutter_is_rejected_and_problems_are_warnings(self):
         """Сценарий: вырез нечитаемый, без геометрии или с незамкнутой поверхностью."""
@@ -63,43 +89,88 @@ class CutterServiceTests(CutterCase):
             self.assertIn("Вырез", rejected.exception.message)
             self.assertIn(reason, rejected.exception.message)
 
-        element = self.make(cutter=problem_stl("open_surface"))
-        self.assertTrue(element.cutter_warnings)
-        self.assertEqual(element.geometry_warnings, [])
-        self.assertEqual(self.cutter_bytes(element), problem_stl("open_surface"))
+        module = self.make(cutter=problem_stl("open_surface"))
+        self.assertTrue(module.cutter.geometry_warnings)
+        self.assertEqual(module.geometry_warnings, [])
+        self.assertEqual(stored(module.cutter), problem_stl("open_surface"))
 
-    def test_cutter_is_replaced_and_removed_without_touching_the_element(self):
-        """Сценарий: заменить вырез элемента, затем удалить его."""
-        element = self.make()
-        before = Resource.objects.values("stl", "stl_sha256", "preview", "geometry_report").get()
+    def test_cutter_is_relinked_and_unlinked_without_touching_files(self):
+        """Сценарий: привязать к модулю другой вырез, затем отвязать."""
+        module = self.make()
+        first = module.cutter
+        other = self.make_cutter()
+        files = self.stored_files()
 
-        services.set_cutter(element.pk, services.check_cutter(OTHER_CUTTER), stl_name="new.stl")
+        services.set_cutter(module.pk, other.pk)
+        module.refresh_from_db()
+        self.assertEqual(module.cutter, other)
 
-        element.refresh_from_db()
-        self.assertEqual(self.cutter_bytes(element), OTHER_CUTTER)
-        self.assertEqual(element.cutter_original_name, "new.stl")
-        self.assertEqual(len(self.stored_files()), 3)
+        services.remove_cutter(module.pk)
+        module.refresh_from_db()
+        self.assertIsNone(module.cutter)
+        self.assertEqual(Resource.objects.filter(pk__in=[first.pk, other.pk]).count(), 2)
+        self.assertEqual(self.stored_files(), files)
 
-        services.remove_cutter(element.pk)
+    def test_one_cutter_serves_several_modules(self):
+        first = self.make()
+        second = self.make(cutter=None, name="Вторая рамка", allow_duplicate=True)
+        services.set_cutter(second.pk, first.cutter.pk)
+        self.assertEqual(set(first.cutter.modules.all()), {first, second})
 
-        element.refresh_from_db()
-        self.assertFalse(element.cutter)
-        self.assertEqual((element.cutter_sha256, element.cutter_report), ("", {}))
-        self.assertEqual(
-            Resource.objects.values("stl", "stl_sha256", "preview", "geometry_report").get(), before
+    def test_only_module_takes_only_cutter(self):
+        group = services.create_technical_group("Стандарт")
+        module = self.make()
+        cutter = module.cutter
+        tile = self.make(
+            cutter=None, kind=Resource.Kind.TILE, technical_group_id=group.pk, allow_duplicate=True
         )
+        for target, chosen in ((tile, cutter), (cutter, cutter), (module, tile), (module, 0), (module, "")):
+            with self.subTest(target=target.kind, chosen=chosen), self.assertRaises(LibraryError):
+                services.set_cutter(target.pk, getattr(chosen, "pk", chosen))
+        for pk in (tile.pk, cutter.pk):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                Resource.objects.filter(pk=pk).update(cutter=cutter)
+        module.refresh_from_db()
+        self.assertEqual(module.cutter, cutter)
+
+    def test_deleting_module_keeps_cutter_and_deleting_cutter_keeps_module(self):
+        """Сценарий: удалить модуль с вырезом, затем удалить вырез другого модуля."""
+        module = self.make()
+        cutter = module.cutter
+        services.replace_stl(module.pk, services.check_stl(box_stl()), stl_name="n.stl", preview_png=PNG)
+        module.refresh_from_db()
+        self.assertEqual(module.cutter, cutter)
+
+        services.delete_resource(module.pk)
+        self.assertEqual(Resource.objects.get(), cutter)
         self.assertEqual(len(self.stored_files()), 2)
 
-    def test_replacing_stl_keeps_cutter_and_deleting_element_removes_it(self):
-        element = self.make()
-        services.replace_stl(
-            element.pk, services.check_stl(box_stl()), stl_name="new.stl", preview_png=PNG
-        )
-        element.refresh_from_db()
-        self.assertEqual(self.cutter_bytes(element), CUTTER)
+        other = self.make(cutter=None, name="Другая", allow_duplicate=True)
+        services.set_cutter(other.pk, cutter.pk)
+        services.delete_resource(cutter.pk)
+        other.refresh_from_db()
+        self.assertIsNone(other.cutter)
+        self.assertEqual(len(self.stored_files()), 2)
 
-        services.delete_resource(element.pk)
-        self.assertEqual(self.stored_files(), [])
+    def test_cutters_have_their_own_catalog_type(self):
+        module = self.make()
+        self.assertEqual(list(services.find_resources(catalog_type=CatalogType.CUTTERS)), [module.cutter])
+        self.assertEqual(list(services.find_resources(catalog_type=CatalogType.MODULES)), [module])
+        self.assertEqual(services.library_summary()["cutters"], 1)
+        self.assertEqual(services.library_summary()["elements"], 1)
+
+    def test_missing_preview_is_added_once(self):
+        cutter = make_resource(kind=Resource.Kind.CUTTER, preview="", stl_sha256="a" * 64)
+        with self.assertRaises(LibraryError):
+            services.add_missing_preview(cutter.pk, b"not a png")
+
+        services.add_missing_preview(cutter.pk, CUTTER_PNG)
+        services.add_missing_preview(cutter.pk, PNG)
+
+        cutter.refresh_from_db()
+        with cutter.preview.open("rb") as preview:
+            self.assertEqual(preview.read(), CUTTER_PNG)
+        self.assertEqual(len(self.stored_files()), 1)
 
 
 class CutterPageTests(CutterCase):
@@ -113,22 +184,25 @@ class CutterPageTests(CutterCase):
         }
         if cutter is not None:
             data["cutter"] = SimpleUploadedFile("frame_cutter.stl", cutter)
+            data["cutter_preview"] = SimpleUploadedFile("preview.png", CUTTER_PNG)
         headers = {"HX-Trigger": trigger} if trigger else {}
         return self.client.post(reverse(f"library:{url_name}"), data, headers=headers)
 
-    def card(self, element, **params):
-        return self.client.get(reverse("library:resource_detail", args=[element.pk]), params)
+    def card(self, resource, **params):
+        return self.client.get(reverse("library:resource_detail", args=[resource.pk]), params)
 
-    def post_card(self, element, action, cutter=None):
-        data = {"action": action}
-        if cutter is not None:
-            data["cutter"] = SimpleUploadedFile("new_cutter.stl", cutter)
-        return self.client.post(reverse("library:resource_detail", args=[element.pk]), data)
+    def post_card(self, resource, action, **fields):
+        url = reverse("library:resource_detail", args=[resource.pk])
+        return self.client.post(url, {"action": action, **fields})
 
-    def test_import_page_offers_cutter_only_for_element(self):
+    def test_import_page_offers_cutter_file_only_for_module(self):
         url = reverse("library:resource_import")
         self.assertContains(self.client.get(url, {"kind": "element"}), 'id="import-cutter" accept=".stl"\n')
         self.assertContains(self.client.get(url), 'id="import-cutter" accept=".stl" disabled')
+        as_cutter = self.client.get(url, {"kind": "cutter"})
+        self.assertContains(as_cutter, 'id="import-cutter" accept=".stl" disabled')
+        self.assertContains(as_cutter, '<option value="cutter" selected>')
+        self.assertContains(as_cutter, "?type=cutters")
 
     def test_check_shows_cutter_report_and_keeps_typed_name(self):
         checked = self.upload("resource_import_check")
@@ -139,19 +213,36 @@ class CutterPageTests(CutterCase):
         self.assertContains(after_cutter, 'value="Моя рамка"')
         self.assertFalse(Resource.objects.exists())
 
-    def test_import_saves_element_with_cutter(self):
-        """Сценарий: импортировать элемент с вырезом через форму."""
+    def test_import_saves_module_and_its_cutter_resource(self):
+        """Сценарий: импортировать модуль с вырезом через форму."""
         response = self.upload("resource_import")
-        element = Resource.objects.get()
-        self.assertEqual(response["HX-Redirect"], reverse("library:resource_detail", args=[element.pk]))
-        self.assertEqual(self.cutter_bytes(element), CUTTER)
+        module = Resource.objects.get(kind=Resource.Kind.ELEMENT)
+        cutter = Resource.objects.get(kind=Resource.Kind.CUTTER)
+        self.assertEqual(response["HX-Redirect"], reverse("library:resource_detail", args=[module.pk]))
+        self.assertEqual(module.cutter, cutter)
+        self.assertEqual(stored(cutter), CUTTER)
 
-        card = self.card(element)
-        cutter_url = reverse("library:resource_cutter", args=[element.pk])
-        self.assertContains(card, f'data-cutter="{cutter_url}?v={element.cutter_sha256[:12]}"')
-        self.assertContains(card, '<button type="button" data-model="cutter">Вырез</button>')
+        card = self.card(module)
+        model_url = reverse("library:resource_model", args=[cutter.pk])
+        self.assertContains(card, f'id="cutter-viewer" data-model="{model_url}?v={cutter.stl_sha256[:12]}"')
+        self.assertContains(card, f'href="{reverse("library:resource_detail", args=[cutter.pk])}"')
         self.assertContains(card, "frame_cutter.stl")
         self.assertContains(card, "51,8 × 51,8 × 3,95 мм")
+
+        cutter_card = self.card(cutter)
+        self.assertContains(cutter_card, "Вырез: Рамка — вырез")
+        self.assertContains(cutter_card, f'href="{reverse("library:resource_detail", args=[module.pk])}"')
+        self.assertNotContains(cutter_card, "cutter-viewer")
+        listing = self.client.get(reverse("library:catalog"), {"type": "cutters"})
+        self.assertEqual(list(listing.context["resources"]), [cutter])
+        self.assertContains(listing, 'name="group" value="', count=0)
+
+    def test_lone_cutter_is_imported_as_resource(self):
+        response = self.upload("resource_import", cutter=None, kind="cutter", name="Вырез рамки")
+        cutter = Resource.objects.get()
+        self.assertEqual(cutter.kind, Resource.Kind.CUTTER)
+        self.assertEqual(response["HX-Redirect"], reverse("library:resource_detail", args=[cutter.pk]))
+        self.assertContains(self.card(cutter), "Вырез не привязан ни к одному модулю.")
 
     def test_bad_cutter_blocks_import_and_tile_ignores_cutter(self):
         """Сценарий: нечитаемый вырез при импорте."""
@@ -163,9 +254,9 @@ class CutterPageTests(CutterCase):
 
         group = services.create_technical_group("Стандарт")
         self.upload("resource_import", cutter=b"not an stl", kind="tile", technical_group_id=group.pk)
-        self.assertFalse(Resource.objects.get().cutter)
+        self.assertEqual(Resource.objects.get().kind, Resource.Kind.TILE)
 
-    def test_cutter_warning_is_shown_before_saving_and_on_card(self):
+    def test_cutter_warning_is_shown_before_saving_and_on_cards(self):
         """Сценарий: вырез с незамкнутой поверхностью."""
         warning = "Поверхность не замкнута."
         checked = self.upload("resource_import_check", cutter=problem_stl("open_surface"))
@@ -173,48 +264,65 @@ class CutterPageTests(CutterCase):
         self.assertFalse(Resource.objects.exists())
 
         self.upload("resource_import", cutter=problem_stl("open_surface"))
-        self.assertContains(self.card(Resource.objects.get()), warning)
+        for resource in Resource.objects.all():
+            self.assertContains(self.card(resource), warning)
 
-    def test_cutter_is_served_for_viewer_and_download(self):
-        element = self.make()
-        url = reverse("library:resource_cutter", args=[element.pk])
-        self.assertEqual(b"".join(self.client.get(url).streaming_content), CUTTER)
-        download = self.client.get(url, {"download": "1"})
-        self.assertIn('attachment; filename="frame_cutter.stl"', download["Content-Disposition"])
+    def test_card_links_changes_and_unlinks_cutter(self):
+        """Сценарии: привязать вырез в карточке модуля, выбрать другой, отвязать."""
+        module = self.make(cutter=None)
+        self.assertContains(self.card(module), "Привязать вырез")
+        self.assertContains(self.card(module, mode="set_cutter"), "?kind=cutter")
+        self.assertNotContains(self.card(module), "cutter-viewer")
 
-        bare = self.make(cutter=None, name="Без выреза", allow_duplicate=True)
-        self.assertEqual(self.client.get(reverse("library:resource_cutter", args=[bare.pk])).status_code, 404)
-        self.assertNotContains(self.card(bare), "data-cutter")
-        self.assertNotContains(self.card(bare), "viewer-tabs")
-        self.assertContains(self.card(bare), "Добавить вырез")
+        first, second = self.make_cutter(), self.make_cutter(CUTTER, "Большой вырез")
+        choice = self.card(module, mode="set_cutter")
+        for cutter in (first, second):
+            self.assertContains(choice, f'<option value="{cutter.pk}">')
+        self.assertNotContains(choice, f'<option value="{module.pk}"')
 
-    def test_card_adds_replaces_and_removes_cutter(self):
-        """Сценарии: добавить вырез в карточке, отклонить нечитаемый, удалить с подтверждением."""
-        element = self.make(cutter=None)
+        url = reverse("library:resource_detail", args=[module.pk])
+        self.assertRedirects(self.post_card(module, "set_cutter", cutter_id=first.pk), url)
+        self.assertContains(self.card(module, mode="set_cutter"), f'<option value="{first.pk}" selected>')
+
+        self.assertContains(self.post_card(module, "set_cutter"), "Выберите вырез. Ресурс не изменён.")
+        self.assertContains(
+            self.post_card(module, "set_cutter", cutter_id=module.pk), "Выберите вырез. Ресурс не изменён."
+        )
+        self.post_card(module, "set_cutter", cutter_id=second.pk)
+        module.refresh_from_db()
+        self.assertEqual(module.cutter, second)
+
+        self.assertRedirects(self.post_card(module, "remove_cutter"), url)
+        module.refresh_from_db()
+        self.assertIsNone(module.cutter)
+        self.assertEqual(Resource.objects.filter(kind=Resource.Kind.CUTTER).count(), 2)
+
+    def test_delete_confirmations_name_what_stays(self):
+        module = self.make()
+        self.assertContains(self.card(module, mode="delete"), "Вырез «Рамка — вырез» останется в каталоге.")
+        self.assertContains(self.card(module.cutter, mode="delete"), "Модули останутся без выреза: «Рамка».")
 
         self.assertRedirects(
-            self.post_card(element, "set_cutter", CUTTER),
-            reverse("library:resource_detail", args=[element.pk]),
+            self.post_card(module.cutter, "delete"), f"{reverse('library:catalog')}?type=cutters"
         )
-        element.refresh_from_db()
-        self.assertEqual(self.cutter_bytes(element), CUTTER)
+        self.assertEqual(Resource.objects.get(), module)
 
-        rejected = self.post_card(element, "set_cutter", EMPTY_STL)
-        self.assertContains(rejected, "Вырез: В файле нет геометрии. Ресурс не изменён.")
-        self.assertContains(self.post_card(element, "set_cutter"), "Выберите файл выреза.")
-        element.refresh_from_db()
-        self.assertEqual(self.cutter_bytes(element), CUTTER)
-
-        self.assertContains(self.card(element, mode="delete_cutter"), "Удалить вырез «new_cutter.stl»?")
-        element.refresh_from_db()
-        self.assertTrue(element.cutter)
-
-        self.post_card(element, "delete_cutter")
-        element.refresh_from_db()
-        self.assertFalse(element.cutter)
-        self.assertEqual(len(self.stored_files()), 2)
-
-    def test_tile_card_has_no_cutter_panel(self):
+    def test_other_kinds_have_no_cutter_panel(self):
         group = services.create_technical_group("Стандарт")
         tile = self.make(cutter=None, kind=Resource.Kind.TILE, technical_group_id=group.pk)
-        self.assertNotContains(self.card(tile), "Вырез")
+        for resource in (tile, self.make_cutter()):
+            self.assertNotContains(self.card(resource), 'id="cutter"')
+
+    def test_card_without_preview_asks_browser_for_one(self):
+        cutter = make_resource(kind=Resource.Kind.CUTTER, preview="", stl_sha256="a" * 64, name="Старый")
+        url = reverse("library:resource_preview", args=[cutter.pk])
+        self.assertContains(self.card(cutter), f'data-preview-url="{url}"')
+        self.assertEqual(self.client.get(url).status_code, 404)
+        listing = self.client.get(reverse("library:catalog"), {"type": "cutters"})
+        self.assertNotContains(listing, url)
+
+        self.assertEqual(self.client.post(url, {}).status_code, 400)
+        sent = self.client.post(url, {"preview": SimpleUploadedFile("preview.png", CUTTER_PNG)})
+        self.assertEqual(sent.status_code, 204)
+        self.assertEqual(b"".join(self.client.get(url).streaming_content), CUTTER_PNG)
+        self.assertNotContains(self.card(cutter), "data-preview-url")

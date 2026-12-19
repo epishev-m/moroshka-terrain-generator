@@ -196,7 +196,7 @@ class ImportPageTests(MediaCase):
         response = self.client.get(reverse("library:resource_import"), {"kind": "element"})
         self.assertContains(response, '<option value="element" selected>')
         self.assertContains(response, "three.module.min.js")
-        self.assertContains(response, reverse("library:assets"))
+        self.assertContains(response, reverse("library:catalog") + "?type=modules")
 
     def test_page_from_templates_tab_presets_template_flag(self):
         page = self.client.get(reverse("library:resource_import"), {"template": "1"})
@@ -247,9 +247,12 @@ class ImportPageTests(MediaCase):
         self.assertContains(card, "Без коллекции")
         self.assertNotContains(card, "<input")
 
-        self.assertContains(card, reverse("library:assets"))
-        self.assertContains(self.client.get(reverse("library:assets")), "Каменная кладка")
-        self.assertNotContains(self.client.get(reverse("library:catalog")), "Каменная кладка")
+        templates = reverse("library:catalog") + "?type=templates"
+        self.assertContains(card, f'href="{templates}" class="on"')
+        self.assertContains(self.client.get(templates), "Каменная кладка")
+        self.assertNotContains(
+            self.client.get(reverse("library:catalog") + "?type=models"), "Каменная кладка"
+        )
 
     def test_duplicate_warning_links_to_existing_card_and_allows_separate_import(self):
         """Сценарии: открыть существующий ресурс или продолжить импорт."""

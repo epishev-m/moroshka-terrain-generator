@@ -62,11 +62,15 @@ function buildScene(geometry, camera) {
   return scene;
 }
 
-function frame(camera, geometry, aspect) {
+function fitDistance(geometry, aspect) {
   const radius = geometry.boundingSphere.radius || 1;
   const vertical = THREE.MathUtils.degToRad(FOV);
   const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
-  const distance = (radius / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.05;
+  return (radius / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.05;
+}
+
+function frame(camera, geometry, aspect) {
+  const distance = fitDistance(geometry, aspect);
   camera.fov = FOV;
   camera.aspect = aspect;
   camera.near = distance / 100;
@@ -122,18 +126,21 @@ export function createViewer(container) {
     // Азимут ведём по короткой дуге.
     const turn = THREE.MathUtils.euclideanModulo(Math.atan2(y, x) - from.azimuth + Math.PI, 2 * Math.PI) - Math.PI;
     const tilt = polar - from.polar;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setOrbit(from.azimuth + turn, polar, from.radius);
-      return;
-    }
     // Короткий поворот занимает меньше времени, чтобы не казаться вязким.
     const duration = 250 + 250 * Math.min(1, Math.max(Math.abs(turn), Math.abs(tilt)) / Math.PI);
+    animate(duration, (eased) => setOrbit(from.azimuth + turn * eased, from.polar + tilt * eased, from.radius));
+  }
+
+  function animate(duration, apply) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      apply(1);
+      return;
+    }
     const started = performance.now();
     const step = (now) => {
       const t = Math.min(1, (now - started) / duration);
       // Кубическое ease-in-out: плавный разгон и плавная остановка.
-      const eased = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
-      setOrbit(from.azimuth + turn * eased, from.polar + tilt * eased, from.radius);
+      apply(t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
       flight = t < 1 ? requestAnimationFrame(step) : 0;
     };
     flight = requestAnimationFrame(step);
@@ -156,7 +163,53 @@ export function createViewer(container) {
     },
   });
 
+  function addButton(className, title, icon) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `viewer-button ${className}`;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`;
+    button.hidden = true;
+    container.append(button);
+    return button;
+  }
+
+  const EXPAND = '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
+  const COLLAPSE = '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>';
+  const fullscreenButton = addButton("viewer-fullscreen", "На весь экран", EXPAND);
+  fullscreenButton.addEventListener("click", () => {
+    if (document.fullscreenElement === container) document.exitFullscreen();
+    else container.requestFullscreen();
+  });
+  container.addEventListener("fullscreenchange", () => {
+    const on = document.fullscreenElement === container;
+    fullscreenButton.title = on ? "Выйти из полноэкранного режима" : "На весь экран";
+    fullscreenButton.setAttribute("aria-label", fullscreenButton.title);
+    fullscreenButton.firstElementChild.innerHTML = on ? COLLAPSE : EXPAND;
+  });
+
+  const fitButton = addButton(
+    "viewer-fit",
+    "Подогнать камеру под объект",
+    `${EXPAND}<rect x="9" y="9" width="6" height="6"/>`,
+  );
+  // Направление взгляда сохраняется: сбрасываются только сдвиг и масштаб.
+  fitButton.addEventListener("click", () => {
+    if (!geometry) return;
+    stopFlight();
+    const { azimuth, polar, radius } = orbitAngles();
+    const target = controls.target.clone();
+    const zoom = fitDistance(geometry, camera.aspect) - radius;
+    animate(400, (eased) => {
+      controls.target.copy(target).multiplyScalar(1 - eased);
+      setOrbit(azimuth, polar, radius + zoom * eased);
+    });
+  });
+
   function render() {
+    fitButton.hidden = !scene;
+    fullscreenButton.hidden = !scene || !document.fullscreenEnabled;
     if (scene) {
       renderer.render(scene, camera);
       gizmo.update(camera);

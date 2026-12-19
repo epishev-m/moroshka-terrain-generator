@@ -14,7 +14,7 @@ from django.db.models import Q
 
 import geometry
 
-from .models import Collection, NamedModel, Resource, Tag, TagGroup, TechnicalGroup, normalize_name
+from .models import CatalogType, Collection, NamedModel, Resource, Tag, TagGroup, TechnicalGroup, normalize_name
 
 NAME_MAX_LENGTH = NamedModel._meta.get_field("name").max_length
 
@@ -83,7 +83,7 @@ def delete_technical_group(group_id):
 
 @transaction.atomic
 def create_collection(name, technical_group_id, description=""):
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
+    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
     return Collection.objects.create(
         name=_clean_name(name), technical_group=group, description=description.strip()
     )
@@ -92,12 +92,12 @@ def create_collection(name, technical_group_id, description=""):
 @transaction.atomic
 def update_collection(collection_id, name, technical_group_id, description=""):
     collection = _locked(Collection, collection_id)
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
+    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
     if group.pk != collection.technical_group_id:
         tile_count = collection.tiles.count()
         if tile_count:
             raise LibraryError(
-                f"Коллекцию «{collection.name}» нельзя перенести в другую техническую группу, "
+                f"Коллекцию «{collection.name}» нельзя перенести в другую группу, "
                 f"пока в ней есть плитки. Сначала исключите их из коллекции. Плиток: {tile_count}."
             )
         collection.technical_group = group
@@ -174,6 +174,7 @@ def delete_tag(tag_id):
     _locked(Tag, tag_id).delete()
 
 
+CUTTER_SUFFIX = " — вырез"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PREVIEW_MAX_BYTES = 5 * 1024 * 1024
 
@@ -210,7 +211,7 @@ def check_stl(stl_bytes):
 
 
 def check_cutter(stl_bytes):
-    """Проверить файл выреза. Дубликаты для выреза не ищем."""
+    """Проверить файл выреза, выбранный вместе с модулем. Дубликаты для него не ищем."""
     try:
         return check_stl(stl_bytes)
     except LibraryError as error:
@@ -255,20 +256,8 @@ def _attach_stl(resource, check, stl_name, preview_png, saved_files):
     resource.geometry_report = check.report.to_dict()
 
 
-def _attach_cutter(resource, check, stl_name, saved_files):
-    resource.cutter.save(f"{check.sha256}.stl", ContentFile(check.stl_bytes), save=False)
-    saved_files.append((resource.cutter.storage, resource.cutter.name))
-    resource.cutter_original_name = _file_name(stl_name, "cutter.stl")
-    resource.cutter_sha256 = check.sha256
-    resource.cutter_report = check.report.to_dict()
-
-
 def _file_name(uploaded_name, default):
     return os.path.basename(uploaded_name.replace("\\", "/"))[:255] or default
-
-
-def _cutter_files(resource):
-    return [(resource.cutter.storage, resource.cutter.name)] if resource.cutter else []
 
 
 def _delete_files(files):
@@ -276,13 +265,17 @@ def _delete_files(files):
         storage.delete(name)
 
 
+def _cutter_title(module_name):
+    return module_name[: NAME_MAX_LENGTH - len(CUTTER_SUFFIX)] + CUTTER_SUFFIX
+
+
 def _tile_placement(technical_group_id, collection_ids, stale_message):
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите техническую группу.")
+    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
     collections = _chosen_many(Collection, collection_ids, stale_message)
     for collection in collections:
         if collection.technical_group_id != group.pk:
             raise LibraryError(
-                f"Коллекция «{collection.name}» относится к другой технической группе."
+                f"Коллекция «{collection.name}» относится к другой группе."
             )
     return group, collections
 
@@ -302,18 +295,23 @@ def import_resource(
     allow_duplicate=False,
     cutter_check=None,
     cutter_name="",
+    cutter_preview_png=b"",
 ):
     """Создать ресурс из проверенного STL.
 
-    Превью рисует браузер, без него ресурс не сохраняем. У элемента поля плитки
+    Превью рисует браузер, без него ресурс не сохраняем. У модуля поля плитки
     (группа, коллекции, шаблон) молча отбрасываются: форма импорта общая, и
-    скрытые поля могут прийти с прежними значениями. По той же причине у плитки
-    отбрасывается вырез.
+    скрытые поля могут прийти с прежними значениями. По той же причине вырез
+    принимается только у модуля. Из него получается отдельный ресурс-вырез,
+    привязанный к модулю.
     """
     if kind not in Resource.Kind.values:
         raise LibraryError("Выберите тип ресурса.")
     _require_preview(preview_png)
     resource = Resource(kind=kind, name=_clean_name(name), description=description.strip())
+    with_cutter = resource.is_module and cutter_check is not None
+    if with_cutter:
+        _require_preview(cutter_preview_png)
     saved_files = []
     try:
         with transaction.atomic():
@@ -330,8 +328,11 @@ def import_resource(
                 )
                 resource.cell_shape = Resource.CellShape.RECTANGLE
                 resource.is_template = bool(is_template)
-            elif cutter_check:
-                _attach_cutter(resource, cutter_check, cutter_name, saved_files)
+            elif with_cutter:
+                cutter = Resource(kind=Resource.Kind.CUTTER, name=_cutter_title(resource.name))
+                _attach_stl(cutter, cutter_check, cutter_name, cutter_preview_png, saved_files)
+                cutter.save()
+                resource.cutter = cutter
             _attach_stl(resource, check, stl_name, preview_png, saved_files)
             resource.save()
             resource.tags.set(tags)
@@ -357,7 +358,7 @@ def update_resource(
 
     Группу плитки можно сменить, только если до правки плитка не входила
     ни в одну коллекцию. Снять коллекции и сменить группу одной правкой нельзя.
-    У элемента поля плитки отбрасываются, как при импорте.
+    У модуля поля плитки отбрасываются, как при импорте.
     """
     resource = _locked(Resource, resource_id)
     tags = _chosen_many(Tag, tag_ids, "Выбранный тег не найден. Откройте карточку заново.")
@@ -367,7 +368,7 @@ def update_resource(
         )
         if group.pk != resource.technical_group_id and resource.collections.exists():
             raise LibraryError(
-                f"Техническую группу плитки «{resource.name}» нельзя сменить, пока плитка "
+                f"Группу плитки «{resource.name}» нельзя сменить, пока плитка "
                 "входит в коллекции. Сначала исключите её из всех коллекций и сохраните."
             )
         resource.technical_group = group
@@ -392,10 +393,7 @@ def replace_stl(resource_id, check, *, stl_name, preview_png):
     try:
         with transaction.atomic():
             resource = _locked(Resource, resource_id)
-            old_files = [
-                (resource.stl.storage, resource.stl.name),
-                (resource.preview.storage, resource.preview.name),
-            ]
+            old_files = _own_files(resource)
             _attach_stl(resource, check, stl_name, preview_png, saved_files)
             resource.save()
     except BaseException:
@@ -405,56 +403,84 @@ def replace_stl(resource_id, check, *, stl_name, preview_png):
     return resource
 
 
-def set_cutter(resource_id, check, *, stl_name):
-    """Добавить элементу вырез или заменить его. STL элемента и превью не меняются."""
+@transaction.atomic
+def set_cutter(module_id, cutter_id):
+    """Привязать к модулю вырез из каталога. Прежний вырез остаётся в каталоге."""
+    module = _locked(Resource, module_id)
+    if not module.is_module:
+        raise LibraryError("Вырез привязывают только к модулю.")
+    cutter = _chosen(Resource, cutter_id, "Выберите вырез.")
+    if not cutter.is_cutter:
+        raise LibraryError("Выберите вырез.")
+    module.cutter = cutter
+    module.save()
+    return module
+
+
+@transaction.atomic
+def remove_cutter(module_id):
+    """Снять связь модуля с вырезом. Сам вырез остаётся в каталоге."""
+    module = _locked(Resource, module_id)
+    module.cutter = None
+    module.save()
+    return module
+
+
+def add_missing_preview(resource_id, preview_png):
+    """Сохранить превью ресурсу, у которого его нет. Имеющееся превью не меняется."""
+    _require_preview(preview_png)
     saved_files = []
     try:
         with transaction.atomic():
             resource = _locked(Resource, resource_id)
-            if resource.is_tile:
-                raise LibraryError("Вырез есть только у элемента.")
-            old_files = _cutter_files(resource)
-            _attach_cutter(resource, check, stl_name, saved_files)
-            resource.save()
+            if not resource.preview:
+                resource.preview.save(
+                    f"{resource.stl_sha256}.png", ContentFile(preview_png), save=False
+                )
+                saved_files.append((resource.preview.storage, resource.preview.name))
+                resource.save()
     except BaseException:
         _delete_files(saved_files)
         raise
-    _delete_files(old_files)
     return resource
 
 
-def remove_cutter(resource_id):
-    with transaction.atomic():
-        resource = _locked(Resource, resource_id)
-        old_files = _cutter_files(resource)
-        resource.cutter = ""
-        resource.cutter_original_name = ""
-        resource.cutter_sha256 = ""
-        resource.cutter_report = {}
-        resource.save()
-    _delete_files(old_files)
-    return resource
+def _own_files(resource):
+    files = [(resource.stl.storage, resource.stl.name)]
+    if resource.preview:
+        files.append((resource.preview.storage, resource.preview.name))
+    return files
 
 
 def delete_resource(resource_id):
+    """Удалить ресурс и его файлы.
+
+    Вырез модуля остаётся в каталоге. Модули удалённого выреза остаются без выреза.
+    """
     with transaction.atomic():
         resource = _locked(Resource, resource_id)
-        files = [
-            (resource.stl.storage, resource.stl.name),
-            (resource.preview.storage, resource.preview.name),
-            *_cutter_files(resource),
-        ]
+        files = _own_files(resource)
         resource.delete()
     _delete_files(files)
 
 
-MODELS = "models"
-ASSETS = "assets"
+def library_summary():
+    """Числа для плиток разделов на главной странице и в администрировании."""
+    return {
+        "models": find_resources(catalog_type=CatalogType.MODELS).count(),
+        "templates": find_resources(catalog_type=CatalogType.TEMPLATES).count(),
+        "elements": find_resources(catalog_type=CatalogType.MODULES).count(),
+        "cutters": find_resources(catalog_type=CatalogType.CUTTERS).count(),
+        "groups": TechnicalGroup.objects.count(),
+        "collections": Collection.objects.count(),
+        "tag_groups": TagGroup.objects.count(),
+        "tags": Tag.objects.count(),
+    }
 
 
 def find_resources(
     *,
-    section=None,
+    catalog_type=None,
     kind=None,
     query="",
     technical_group_ids=(),
@@ -462,18 +488,21 @@ def find_resources(
     without_collection=False,
     tag_ids=(),
 ):
-    """Выдача каталога и списка ассетов по правилам из docs/library.md, «Навигация».
+    """Выдача каталога по правилам из docs/library.md, «Навигация».
 
-    Раздел MODELS — готовые плитки без признака шаблона, ASSETS — шаблоны и элементы.
-    Техническая группа ограничивает только плитки. Коллекции есть только у плиток,
-    поэтому с ними элементы в выдачу не попадают.
+    Готовые модели — плитки без признака шаблона, шаблоны — плитки с ним.
+    Группа ограничивает только плитки. Коллекции есть только у плиток,
+    поэтому с ними модули и вырезы в выдачу не попадают.
     """
     resources = Resource.objects.all()
-    ready_model = Q(kind=Resource.Kind.TILE, is_template=False)
-    if section == MODELS:
-        resources = resources.filter(ready_model)
-    elif section == ASSETS:
-        resources = resources.exclude(ready_model)
+    if catalog_type == CatalogType.MODULES:
+        resources = resources.filter(kind=Resource.Kind.ELEMENT)
+    elif catalog_type == CatalogType.CUTTERS:
+        resources = resources.filter(kind=Resource.Kind.CUTTER)
+    elif catalog_type:
+        resources = resources.filter(
+            kind=Resource.Kind.TILE, is_template=catalog_type == CatalogType.TEMPLATES
+        )
     if kind:
         resources = resources.filter(kind=kind)
     needle = normalize_name(query or "")
@@ -481,7 +510,7 @@ def find_resources(
         resources = resources.filter(name_normalized__contains=needle)
     if technical_group_ids:
         resources = resources.filter(
-            Q(kind=Resource.Kind.ELEMENT) | Q(technical_group_id__in=technical_group_ids)
+            ~Q(kind=Resource.Kind.TILE) | Q(technical_group_id__in=technical_group_ids)
         )
     if collection_ids or without_collection:
         in_collections = Q(collections__in=collection_ids)

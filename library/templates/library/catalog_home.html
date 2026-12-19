@@ -1,0 +1,34 @@
+{% extends "library/base.html" %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+  <div class="row"><h1>Каталог</h1></div>
+  <div class="modules">
+    <a class="module" href="{% url 'library:catalog' %}?type=models">
+      <svg viewBox="0 0 48 48"><path d="M3 14 24 4 45 14 24 24Z M3 23 24 33 45 23 M3 32 24 42 45 32"/></svg>
+      <h2>Готовые модели</h2>
+      <ul class="stats"><li>Готовых моделей: {{ summary.models }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:catalog' %}?type=templates">
+      <svg viewBox="0 0 48 48"><path d="M24 4 44 24 24 44 4 24Z"/></svg>
+      <h2>Шаблоны</h2>
+      <ul class="stats"><li>Шаблонов: {{ summary.templates }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:catalog' %}?type=modules">
+      <svg viewBox="0 0 48 48"><path d="M5 5H21V21H5Z M27 5H43V21H27Z M5 27H21V43H5Z M27 35H43 M35 27V43"/></svg>
+      <h2>Модули</h2>
+      <ul class="stats"><li>Модулей: {{ summary.elements }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:catalog' %}?type=cutters">
+      <svg viewBox="0 0 48 48"><path d="M5 5H43V43H5Z M15 15H33V33H15Z" stroke-dasharray="5 4"/></svg>
+      <h2>Вырезы</h2>
+      <ul class="stats"><li>Вырезов: {{ summary.cutters }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+  </div>
+  </section>
+</main>
+{% endblock %}

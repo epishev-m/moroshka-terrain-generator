@@ -70,7 +70,7 @@ class CollectionTests(TestCase):
         self.assertEqual((self.collection.name, self.collection.description), ("Склеп", ""))
 
     def test_non_empty_collection_cannot_change_group(self):
-        """Сценарий: перенести непустую коллекцию в другую техническую группу."""
+        """Сценарий: перенести непустую коллекцию в другую группу."""
         tile = make_resource(technical_group=self.standard)
         tile.collections.add(self.collection)
 
@@ -176,7 +176,7 @@ class TagTests(TestCase):
         self.assertEqual(self.condition.tags.count(), 2)
 
     def test_delete_removes_tag_from_resources_only(self):
-        """Сценарий: подтвердить удаление тега, назначенного плитке и элементу."""
+        """Сценарий: подтвердить удаление тега, назначенного плитке и модулю."""
         services.delete_tag(self.metal.pk)
 
         self.assertFalse(Tag.objects.filter(pk=self.metal.pk).exists())

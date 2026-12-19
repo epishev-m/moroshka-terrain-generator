@@ -78,6 +78,21 @@ class ResourceTests(TestCase):
         element = make_resource(kind=Resource.Kind.ELEMENT)
         self.assertFalse(element.is_tile)
 
+    def test_only_element_links_to_cutter(self):
+        cutter = make_resource(kind=Resource.Kind.CUTTER)
+        element = make_resource(kind=Resource.Kind.ELEMENT, cutter=cutter)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_resource(kind=Resource.Kind.CUTTER, cutter=cutter)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_resource(technical_group=self.group, cutter=cutter)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_resource(kind=Resource.Kind.CUTTER, technical_group=self.group)
+
+        cutter.delete()
+
+        element.refresh_from_db()
+        self.assertIsNone(element.cutter)
+
     def test_tile_in_two_collections_is_one_record(self):
         tile = make_resource(technical_group=self.group)
         first = Collection.objects.create(name="Катакомбы", technical_group=self.group)

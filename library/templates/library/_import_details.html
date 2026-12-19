@@ -9,7 +9,7 @@
   <dd>{{ cutter.report.size_mm.0|mm }} × {{ cutter.report.size_mm.1|mm }} × {{ cutter.report.size_mm.2|mm }} мм · треугольников: {{ cutter.report.triangle_count }}</dd>
 </dl>
 {% if cutter_warnings %}<ul class="warnings">{% for warning in cutter_warnings %}<li>Вырез: {{ warning }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted">Вырез сохраняется вместе с элементом в тех же координатах. В окне просмотра он на отдельной вкладке.</p>
+<p class="muted">Вырез станет отдельным ресурсом в разделе «Вырезы» и будет привязан к модулю. В окне просмотра он на отдельной вкладке.</p>
 {% endif %}
 
 {% if check.duplicates %}
@@ -24,7 +24,7 @@
 {% include "library/_resource_fields.html" %}
 
 <div class="actions">
-  <button id="import-save" class="primary">{% if check.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>
+  <button id="import-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}{% if check.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>
   <small id="import-save-hint">Кнопка станет доступна, когда будет готово превью.</small>
 </div>
 {% endif %}

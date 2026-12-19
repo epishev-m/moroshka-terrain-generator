@@ -5,7 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from library import services
-from library.models import Resource
+from library.models import CatalogType, Resource
 from library.services import LibraryError
 
 from .test_import import EMPTY_STL, PNG, MediaCase, box_stl, problem_stl
@@ -123,18 +123,20 @@ class UpdateResourceTests(ResourceCase):
         row, files = self.snapshot(tile)
 
         self.update(tile, is_template=True)
-        found = services.find_resources(section=services.ASSETS, without_collection=True)
+        found = services.find_resources(
+            catalog_type=CatalogType.TEMPLATES, without_collection=True
+        )
         self.assertEqual([r.pk for r in found], [tile.pk])
-        self.assertFalse(services.find_resources(section=services.MODELS))
+        self.assertFalse(services.find_resources(catalog_type=CatalogType.MODELS))
         self.assertEqual(self.stored_files(), files)
         self.assertEqual(Resource.objects.get(pk=tile.pk).stl_sha256, row["stl_sha256"])
 
         self.update(tile, is_template=False)
-        self.assertFalse(services.find_resources(section=services.ASSETS))
-        self.assertEqual(services.find_resources(section=services.MODELS).get().pk, tile.pk)
+        self.assertFalse(services.find_resources(catalog_type=CatalogType.TEMPLATES))
+        self.assertEqual(services.find_resources(catalog_type=CatalogType.MODELS).get().pk, tile.pk)
 
     def test_element_gets_several_tags_of_one_group(self):
-        """Сценарий: назначить «Металл» и «Дерево» одному элементу."""
+        """Сценарий: назначить «Металл» и «Дерево» одному модулю."""
         material = services.create_tag_group("Материал")
         metal = services.create_tag("Металл", material.pk)
         wood = services.create_tag("Дерево", material.pk)
@@ -361,7 +363,7 @@ class ResourcePageTests(ResourceCase):
 
         response = self.client.post(self.url(tile), {"action": "delete"})
 
-        self.assertRedirects(response, reverse("library:catalog"))
+        self.assertRedirects(response, reverse("library:catalog") + "?type=models")
         self.assertFalse(Resource.objects.exists())
         self.assertEqual(self.stored_files(), [])
         self.assertEqual(self.client.get(self.url(tile)).status_code, 404)
@@ -400,7 +402,7 @@ class ReplacePageTests(ResourceCase):
 
         self.assertContains(response, "10 × 10 × 10 мм")
         self.assertContains(response, "Поверхность не замкнута")
-        self.assertContains(response, "Заменить STL")
+        self.assertContains(response, 'id="import-save"')
         self.assertEqual(self.snapshot(tile), before)
 
     def test_check_tells_about_same_content_and_other_resources(self):

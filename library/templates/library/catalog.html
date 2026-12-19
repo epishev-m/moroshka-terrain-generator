@@ -1,63 +1,57 @@
 {% extends "library/base.html" %}
+{% load static %}
+{% block head %}<script type="module" src="{% static 'library/filters.js' %}"></script>{% endblock %}
 {% block body %}
-<main class="workspace{% if tab != "effects" %} catalog{% endif %}">
-  {% if tab != "effects" %}
-  <aside class="filters">
-    {# Поле поиска стоит над карточками и привязано к этой форме атрибутом form. #}
-    <form id="filters" action="{{ page_url }}"
-          hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
-          hx-trigger="change, input delay:300ms from:#query">
-      {% if tab %}<input type="hidden" name="type" value="{{ tab }}">{% endif %}
-      <h2>Фильтры</h2>
-      <details open>
-        <summary>Технические группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
-        {% for group in groups %}
-        <label><input type="checkbox" name="group" value="{{ group.pk }}"{% if group.pk in chosen_groups %} checked{% endif %}>{{ group.name }}</label>
-        {% empty %}<small>Групп пока нет.</small>
-        {% endfor %}
-      </details>
-      {% if tile_filters %}
-      <details open>
-        <summary>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
-        {% for collection in collections %}
-        <label title="{{ collection.technical_group.name }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}>{{ collection.name }}</label>
-        {% endfor %}
-        <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}>Без коллекции</label>
-      </details>
-      {% endif %}
-      <details open>
-        <summary>Теги {% include "library/_catalog_counts.html" with only="tag" %}</summary>
-        {% for tag_group in tag_groups %}
-        {% if tag_group.tags.all %}
-        <small>{{ tag_group.name }}</small>
-        {% for tag in tag_group.tags.all %}
-        <label><input type="checkbox" name="tag" value="{{ tag.pk }}"{% if tag.pk in chosen_tags %} checked{% endif %}>{{ tag.name }}</label>
-        {% endfor %}
-        {% endif %}
-        {% empty %}<small>Тегов пока нет.</small>
-        {% endfor %}
-      </details>
-      <noscript><button>Применить</button></noscript>
-      <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
-    </form>
-  </aside>
-  {% endif %}
+<main class="workspace">
   <section class="content">
     <div class="row">
       <h1>{{ title }}</h1>
-      {% if tab != "effects" %}<a class="button primary" href="{{ import_url }}">＋ Импорт STL</a>{% endif %}
+      <a class="button primary icon-button" href="{{ import_url }}" title="Импорт" aria-label="Импорт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
     </div>
-    {% if tabs %}{% include "library/_catalog_tabs.html" %}{% endif %}
-    {% if tab == "effects" %}
-    <p class="muted summary">Эффекты появятся вместе с редактором.</p>
-    {% else %}
-    <div class="tools">
-      <input type="search" id="query" name="q" form="filters" value="{{ query }}" placeholder="Поиск по названию" aria-label="Поиск по названию">
-    </div>
+    <form id="filters" class="filterbar" action="{{ page_url }}"
+          hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
+          hx-trigger="change, input delay:300ms from:#query">
+      <input type="hidden" name="type" value="{{ chosen_type }}">
+      <input type="search" id="query" name="q" value="{{ query }}" placeholder="Поиск по названию" aria-label="Поиск по названию">
+      {# Фильтр, который не может изменить выдачу, не прячется: он неактивен и стоит в конце строки. #}
+      <details class="drop{% if not tile_filters %} off{% endif %}"{% if not tile_filters %} title="Не применяется к выбранному типу"{% endif %}>
+        <summary{% if not tile_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
+        <div class="list">
+          {% for group in groups %}
+          <label><input type="checkbox" name="group" value="{{ group.pk }}"{% if group.pk in chosen_groups %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>{{ group.name }}</label>
+          {% empty %}<small>Групп пока нет.</small>
+          {% endfor %}
+        </div>
+      </details>
+      <details class="drop{% if not tile_filters %} off{% endif %}"{% if not tile_filters %} title="Не применяется к выбранному типу"{% endif %}>
+        <summary{% if not tile_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
+        <div class="list">
+          {% for collection in collections %}
+          <label title="{{ collection.technical_group.name }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>{{ collection.name }}</label>
+          {% endfor %}
+          <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>Без коллекции</label>
+        </div>
+      </details>
+      <details class="drop">
+        <summary>Теги {% include "library/_catalog_counts.html" with only="tag" %}</summary>
+        <div class="list">
+          {% for tag_group in tag_groups %}
+          {% if tag_group.tags.all %}
+          <small>{{ tag_group.name }}</small>
+          {% for tag in tag_group.tags.all %}
+          <label><input type="checkbox" name="tag" value="{{ tag.pk }}"{% if tag.pk in chosen_tags %} checked{% endif %}>{{ tag.name }}</label>
+          {% endfor %}
+          {% endif %}
+          {% empty %}<small>Тегов пока нет.</small>
+          {% endfor %}
+        </div>
+      </details>
+      <a class="button" href="{{ reset_url }}">Сбросить</a>
+      <noscript><button>Применить</button></noscript>
+    </form>
     <div id="results">
       {% include "library/_catalog_results.html" %}
     </div>
-    {% endif %}
   </section>
 </main>
 {% endblock %}

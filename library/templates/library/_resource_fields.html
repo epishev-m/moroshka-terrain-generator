@@ -5,13 +5,13 @@
 
 {% if not resource or resource.is_tile %}
 <fieldset data-tile-only>
-  <label>Техническая группа
+  <label>Группа
     <select name="technical_group_id" required>
       <option value="">Выберите группу…</option>
       {% for group in groups %}<option value="{{ group.id }}"{% if values.technical_group_id == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>{% endfor %}
     </select>
   </label>
-  {% if not groups %}<p class="muted">Технических групп пока нет. <a class="link" href="{% url 'library:admin_groups' %}">Создайте группу</a> и выберите файл заново.</p>{% endif %}
+  {% if not groups %}<p class="muted">Групп пока нет. <a class="link" href="{% url 'library:admin_groups' %}">Создайте группу</a> и выберите файл заново.</p>{% endif %}
   <div class="choices">
     <span>Коллекции</span>
     {% for group in groups %}{% for collection in group.collections.all %}

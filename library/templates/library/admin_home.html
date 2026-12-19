@@ -1,0 +1,30 @@
+{% extends "library/admin_base.html" %}
+{% block admin %}
+<div class="row"><h1>Настройки</h1></div>
+<div class="modules">
+    <a class="module" href="{% url 'library:admin_groups' %}">
+      <svg viewBox="0 0 48 48"><path d="M6 8H42V20H6Z M6 28H42V40H6Z M14 14H14.1 M14 34H14.1"/></svg>
+      <h2>Группы</h2>
+      <ul class="stats"><li>Групп: {{ summary.groups }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:admin_collections' %}">
+      <svg viewBox="0 0 48 48"><path d="M6 14H42V42H6Z M10 8H38 M14 22H34 M14 30H28"/></svg>
+      <h2>Коллекции</h2>
+      <ul class="stats"><li>Коллекций: {{ summary.collections }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:admin_tags' %}">
+      <svg viewBox="0 0 48 48"><path d="M6 6H24L42 24 24 42 6 24Z M15 15H15.1"/></svg>
+      <h2>Теги</h2>
+      <ul class="stats"><li>Групп тегов: {{ summary.tag_groups }}</li><li>Тегов: {{ summary.tags }}</li></ul>
+      <span>Открыть →</span>
+    </a>
+    <a class="module" href="{% url 'library:admin_users' %}">
+      <svg viewBox="0 0 48 48"><path d="M24 6a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M6 42C6 32 14 28 24 28S42 32 42 42"/></svg>
+      <h2>Пользователи</h2>
+      <ul class="stats"><li>В разработке</li></ul>
+      <span>Открыть →</span>
+    </a>
+</div>
+{% endblock %}

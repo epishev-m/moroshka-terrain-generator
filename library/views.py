@@ -2,7 +2,7 @@ from pathlib import PurePath
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, Prefetch
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, QueryDict
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import patch_vary_headers
@@ -11,22 +11,13 @@ from django.views.decorators.http import require_POST
 import geometry
 
 from . import services
-from .models import Collection, Resource, Tag, TagGroup, TechnicalGroup
+from .models import CatalogType, Collection, Resource, Tag, TagGroup, TechnicalGroup
 from .services import DuplicateSTL, LibraryError
 
-ASSET_TABS = [
-    ("all", "Все"),
-    ("templates", "Шаблоны"),
-    ("elements", "Элементы"),
-    ("effects", "Эффекты"),
-]
-TAB_KINDS = {"templates": Resource.Kind.TILE, "elements": Resource.Kind.ELEMENT}
-# Вкладки, где в панели есть коллекции. У каталога вкладок нет, его вкладка — пустая строка.
-TILE_FILTER_TABS = ("", "all", "templates")
 NO_COLLECTION = "none"
 
 ADMIN_SECTIONS = [
-    ("library:admin_groups", "Технические группы"),
+    ("library:admin_groups", "Группы"),
     ("library:admin_collections", "Коллекции"),
     ("library:admin_tags", "Теги"),
     ("library:admin_users", "Пользователи"),
@@ -34,94 +25,71 @@ ADMIN_SECTIONS = [
 
 
 def home(request):
-    return render(request, "library/home.html")
+    return render(request, "library/home.html", {"summary": services.library_summary()})
 
 
 def _ids(values):
     return sorted({int(value) for value in values if value.isdecimal()})
 
 
+def _catalog_nav(chosen_type=""):
+    """Пункт «Каталог» в меню и список типов под ним, общий для всех страниц каталога."""
+    return {"crumb": "Каталог", "types": CatalogType.choices, "chosen_type": chosen_type}
+
+
 def catalog(request):
-    return _listing(request, services.MODELS, "Каталог", "Библиотека", [])
+    """Без типа — страница с типами, как в настройках. С типом — список ресурсов.
 
-
-def assets(request):
-    return _listing(request, services.ASSETS, "Список ассетов", "Список ассетов", ASSET_TABS)
-
-
-def _listing(request, section, title, crumb, section_tabs):
-    """Состояние списка целиком лежит в адресе: вкладка, поиск и отметки фильтров."""
+    Состояние списка целиком лежит в адресе: тип, поиск и отметки фильтров.
+    """
     params = request.GET
-    tab = ""
-    if section_tabs:
-        tab = params.get("type", "all")
-        if tab not in dict(section_tabs):
-            tab = "all"
+    chosen_type = params.get("type", "")
+    if chosen_type not in CatalogType.values:
+        context = {**_catalog_nav(), "summary": services.library_summary()}
+        return render(request, "library/catalog_home.html", context)
     query = params.get("q", "").strip()
     group_ids = _ids(params.getlist("group"))
     tag_ids = _ids(params.getlist("tag"))
-    # Коллекции относятся к плиткам: на остальных вкладках их нет в панели и в ссылках.
-    tile_filters = tab in TILE_FILTER_TABS
+    # Коллекции относятся к плиткам: без плиток в выдаче их нет в панели и в запросе.
+    tile_filters = chosen_type in (CatalogType.MODELS, CatalogType.TEMPLATES)
     collection_ids = _ids(params.getlist("collection")) if tile_filters else []
     without_collection = tile_filters and NO_COLLECTION in params.getlist("collection")
 
-    kept = QueryDict(mutable=True)
-    if query:
-        kept["q"] = query
-    kept.setlist("group", group_ids)
-    kept.setlist("tag", tag_ids)
-    tile_kept = QueryDict(mutable=True)
-    tile_kept.setlist("collection", [*collection_ids, *([NO_COLLECTION] if without_collection else [])])
-    tabs = []
-    for key, label in section_tabs:
-        link = QueryDict(mutable=True)
-        link["type"] = key
-        link.update(kept)
-        if key in TILE_FILTER_TABS:
-            link.update(tile_kept)
-        tabs.append((key, label, f"{request.path}?{link.urlencode()}"))
-
+    resources = services.find_resources(
+        catalog_type=chosen_type,
+        query=query,
+        technical_group_ids=group_ids,
+        collection_ids=collection_ids,
+        without_collection=without_collection,
+        tag_ids=tag_ids,
+    )
     context = {
-        "tabs": tabs,
-        "tab": tab,
-        "title": title,
-        "crumb": crumb,
+        **_catalog_nav(chosen_type),
+        "title": CatalogType(chosen_type).label,
         "page_url": request.path,
-        "import_url": reverse("library:resource_import") + _import_query(section, tab),
-        "reset_url": f"{request.path}?type={tab}" if tab else request.path,
+        "import_url": reverse("library:resource_import") + IMPORT_QUERY.get(chosen_type, ""),
+        "reset_url": f"{request.path}?type={chosen_type}",
+        "resources": resources.select_related("technical_group").prefetch_related("tags"),
+        "query": query,
+        "tile_filters": tile_filters,
+        "chosen_groups": set(group_ids),
+        "chosen_collections": set(collection_ids),
+        "chosen_tags": set(tag_ids),
+        "without_collection": without_collection,
+        "counts": {
+            "group": len(group_ids),
+            "collection": len(collection_ids) + without_collection,
+            "tag": len(tag_ids),
+        },
+        "filtered": bool(query or group_ids or tag_ids or collection_ids or without_collection),
     }
     htmx = request.headers.get("HX-Request") == "true"
-    if tab != "effects":
-        resources = services.find_resources(
-            section=section,
-            kind=TAB_KINDS.get(tab),
-            query=query,
-            technical_group_ids=group_ids,
-            collection_ids=collection_ids,
-            without_collection=without_collection,
-            tag_ids=tag_ids,
-        )
+    if not htmx:
         context.update(
-            resources=resources.select_related("technical_group").prefetch_related("tags"),
-            query=query,
-            tile_filters=tile_filters,
-            chosen_groups=set(group_ids),
-            chosen_collections=set(collection_ids),
-            chosen_tags=set(tag_ids),
-            without_collection=without_collection,
-            counts={
-                "group": len(group_ids),
-                "collection": len(collection_ids) + without_collection,
-                "tag": len(tag_ids),
-            },
-            filtered=bool(query or group_ids or tag_ids or collection_ids or without_collection),
+            groups=TechnicalGroup.objects.all(),
+            collections=Collection.objects.select_related("technical_group"),
+            tag_groups=TagGroup.objects.prefetch_related("tags"),
         )
-        if not htmx:
-            context.update(
-                groups=TechnicalGroup.objects.all(),
-                collections=Collection.objects.select_related("technical_group"),
-                tag_groups=TagGroup.objects.prefetch_related("tags"),
-            )
     template = "library/_catalog_update.html" if htmx else "library/catalog.html"
     response = render(request, template, context)
     # Один адрес отдаёт и страницу, и её часть для HTMX: кэш браузера должен их различать.
@@ -129,10 +97,11 @@ def _listing(request, section, title, crumb, section_tabs):
     return response
 
 
-def _import_query(section, tab):
-    if section == services.MODELS:
-        return ""
-    return "?kind=element" if tab == "elements" else "?template=1"
+IMPORT_QUERY = {
+    CatalogType.TEMPLATES: "?template=1",
+    CatalogType.MODULES: "?kind=element",
+    CatalogType.CUTTERS: "?kind=cutter",
+}
 
 
 def _uploaded_stl(request):
@@ -143,7 +112,7 @@ def _uploaded_stl(request):
 
 
 def _uploaded_cutter(request):
-    """Имя и проверка выреза из формы импорта. У плитки выреза нет, файл отбрасываем."""
+    """Имя и проверка выреза из формы импорта. Вырез прикладывают только к модулю."""
     upload = request.FILES.get("cutter")
     if upload is None or request.POST.get("kind") != Resource.Kind.ELEMENT:
         return "", None
@@ -158,7 +127,7 @@ def _import_details(request, check=None, error=None, name=None, cutter=None):
     """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
     post = request.POST
     if name is not None and post.get("preset_template") == "1":
-        # Импорт открыт из списка ассетов: при первом показе полей шаблон уже отмечен.
+        # Импорт открыт из заготовок: при первом показе полей шаблон уже отмечен.
         post = post.copy()
         post["is_template"] = "1"
     context = {"check": check, "error": error, "values": post}
@@ -195,6 +164,7 @@ def resource_import_check(request):
 def _import_from_request(request, check, file_name, name, cutter=None, cutter_name=""):
     post = request.POST
     preview = request.FILES.get("preview")
+    cutter_preview = request.FILES.get("cutter_preview")
     return services.import_resource(
         check,
         kind=post.get("kind"),
@@ -209,6 +179,7 @@ def _import_from_request(request, check, file_name, name, cutter=None, cutter_na
         allow_duplicate=post.get("allow_duplicate") == "1",
         cutter_check=cutter,
         cutter_name=cutter_name,
+        cutter_preview_png=cutter_preview.read() if cutter_preview else b"",
     )
 
 
@@ -219,13 +190,15 @@ def resource_import(request):
         if kind not in Resource.Kind.values:
             kind = Resource.Kind.TILE
         preset_template = kind == Resource.Kind.TILE and request.GET.get("template") == "1"
-        to_assets = preset_template or kind == Resource.Kind.ELEMENT
+        if kind == Resource.Kind.TILE:
+            chosen_type = CatalogType.TEMPLATES if preset_template else CatalogType.MODELS
+        else:
+            chosen_type = Resource(kind=kind).catalog_type
         context = {
+            **_catalog_nav(chosen_type),
             "kinds": Resource.Kind.choices,
             "kind": kind,
             "preset_template": preset_template,
-            "to_assets": to_assets,
-            "crumb": "Список ассетов" if to_assets else "Библиотека",
         }
         return render(request, "library/import.html", context)
     try:
@@ -277,10 +250,6 @@ def resource_import_item(request):
     return render(request, "library/_import_item.html", context)
 
 
-def _crumb(resource):
-    return "Список ассетов" if resource.is_asset else "Библиотека"
-
-
 def _edit_fields(resource, post=None):
     """Поля формы правки: из отклонённой отправки или из самого ресурса."""
     if post is not None:
@@ -304,8 +273,8 @@ def _edit_fields(resource, post=None):
 
 def resource_detail(request, pk):
     """Карточка ресурса. Режим из адреса открывает форму правки или подтверждение удаления."""
-    resources = Resource.objects.select_related("technical_group").prefetch_related(
-        "tags__group", "collections"
+    resources = Resource.objects.select_related("technical_group", "cutter").prefetch_related(
+        "tags__group", "collections", "modules"
     )
     resource = get_object_or_404(resources, pk=pk)
     mode = request.GET.get("mode", "")
@@ -313,18 +282,15 @@ def resource_detail(request, pk):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete", "set_cutter", "delete_cutter"):
+        if action not in ("update", "delete", "set_cutter", "remove_cutter"):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
                 services.delete_resource(pk)
-                return redirect("library:assets" if resource.is_asset else "library:catalog")
+                return redirect(f"{reverse('library:catalog')}?type={resource.catalog_type}")
             if action == "set_cutter":
-                upload = request.FILES.get("cutter")
-                if upload is None:
-                    raise LibraryError("Выберите файл выреза.")
-                services.set_cutter(pk, services.check_cutter(upload.read()), stl_name=upload.name)
-            elif action == "delete_cutter":
+                services.set_cutter(pk, post.get("cutter_id"))
+            elif action == "remove_cutter":
                 services.remove_cutter(pk)
             else:
                 services.update_resource(
@@ -342,16 +308,18 @@ def resource_detail(request, pk):
             if action == "update":
                 mode, draft, error = "edit", post, failure
             else:
-                mode, cutter_error = "", failure
+                mode, cutter_error = "set_cutter", failure
         else:
             return redirect("library:resource_detail", pk=pk)
     context = {
         "resource": resource,
-        "crumb": _crumb(resource),
+        **_catalog_nav(resource.catalog_type),
         "mode": mode,
         "error": error,
         "cutter_error": cutter_error,
     }
+    if mode == "set_cutter":
+        context["cutters"] = services.find_resources(catalog_type=CatalogType.CUTTERS)
     if mode == "edit":
         context.update(
             _edit_fields(resource, draft),
@@ -387,7 +355,7 @@ def resource_replace(request, pk):
     """Замена STL устроена как импорт: проверка при выборе файла, сохранение через HTMX."""
     resource = get_object_or_404(Resource, pk=pk)
     if request.method != "POST":
-        context = {"resource": resource, "crumb": _crumb(resource)}
+        context = {"resource": resource, **_catalog_nav(resource.catalog_type)}
         return render(request, "library/replace.html", context)
     try:
         file_name, stl_bytes = _uploaded_stl(request)
@@ -414,21 +382,18 @@ def resource_model(request, pk):
     return FileResponse(resource.stl.open("rb"), content_type="model/stl")
 
 
-def resource_cutter(request, pk):
-    """Вырез элемента: для 3D-просмотра, а с параметром download — для скачивания."""
-    resource = get_object_or_404(Resource, pk=pk)
-    if not resource.cutter:
-        raise Http404("У ресурса нет выреза.")
-    return FileResponse(
-        resource.cutter.open("rb"),
-        as_attachment="download" in request.GET,
-        filename=resource.cutter_original_name,
-        content_type="model/stl",
-    )
-
-
 def resource_preview(request, pk):
+    """Превью ресурса. POST принимает превью от карточки, если его ещё нет."""
     resource = get_object_or_404(Resource, pk=pk)
+    if request.method == "POST":
+        upload = request.FILES.get("preview")
+        try:
+            services.add_missing_preview(pk, upload.read() if upload else b"")
+        except LibraryError as error:
+            return HttpResponseBadRequest(error.message)
+        return HttpResponse(status=204)
+    if not resource.preview:
+        raise Http404("У ресурса нет превью.")
     return FileResponse(resource.preview.open("rb"), content_type="image/png")
 
 
@@ -463,7 +428,10 @@ def _admin(request, title, body, load, actions=None):
     """
     htmx = request.headers.get("HX-Request") == "true"
     mode_id = _int(request.GET.get("id"))
-    mode = request.GET.get("mode", "") if mode_id else ""
+    mode = request.GET.get("mode", "")
+    # Форма создания открывается без записи, остальные состояния относятся к записи.
+    if not mode_id and not mode.startswith("create"):
+        mode = ""
     draft = error = None
     if request.method == "POST":
         handler, error_mode = (actions or {}).get(request.POST.get("action"), (None, None))
@@ -482,7 +450,7 @@ def _admin(request, title, body, load, actions=None):
     context = {
         "sections": ADMIN_SECTIONS,
         "title": title,
-        "crumb": "Администрирование",
+        "crumb": "Настройки",
         "body": body,
         "mode": mode,
         "mode_id": mode_id,
@@ -493,6 +461,15 @@ def _admin(request, title, body, load, actions=None):
     return render(request, body if htmx else "library/admin_page.html", context)
 
 
+def admin_home(request):
+    context = {
+        "sections": ADMIN_SECTIONS,
+        "crumb": "Настройки",
+        "summary": services.library_summary(),
+    }
+    return render(request, "library/admin_home.html", context)
+
+
 def admin_groups(request):
     def load(mode, mode_id):
         groups = TechnicalGroup.objects.annotate(
@@ -500,9 +477,11 @@ def admin_groups(request):
             tile_count=Count("tiles", distinct=True),
         )
         related = []
-        if mode in ("view", "delete"):
+        record = None
+        if mode in ("view", "edit", "delete"):
+            record = groups.filter(pk=mode_id).first()
             related = services.technical_group_dependencies(mode_id)
-        return {"groups": groups, "related": related}
+        return {"groups": groups, "record": record, "related": related}
 
     actions = {
         "create": (
@@ -519,7 +498,7 @@ def admin_groups(request):
         ),
         "delete": (lambda post, pk: services.delete_technical_group(pk), "delete"),
     }
-    return _admin(request, "Технические группы", "library/_admin_groups.html", load, actions)
+    return _admin(request, "Группы", "library/_admin_groups.html", load, actions)
 
 
 def admin_collections(request):
@@ -528,10 +507,13 @@ def admin_collections(request):
             tile_count=Count("tiles")
         )
         related = []
-        if mode == "view":
+        record = None
+        if mode in ("view", "edit", "delete"):
+            record = collections.filter(pk=mode_id).first()
             related = [f"Плитка «{tile.name}»" for tile in Resource.objects.filter(collections=mode_id)]
         return {
             "collections": collections,
+            "record": record,
             "groups": TechnicalGroup.objects.all(),
             "related": related,
         }

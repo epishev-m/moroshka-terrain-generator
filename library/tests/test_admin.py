@@ -37,8 +37,21 @@ class GroupAdminTests(AdminCase):
     def test_empty_name_shows_error_and_keeps_input(self):
         response = self.post("create", name="  ", description="Черновик")
         self.assertContains(response, "Укажите название.")
-        self.assertContains(response, 'value="Черновик"')
+        self.assertContains(response, ">Черновик</textarea>")
         self.assertFalse(TechnicalGroup.objects.exists())
+
+    def test_list_links_to_card_and_add_button_opens_form(self):
+        group = services.create_technical_group("Стандарт", "50 мм")
+        listing = self.get()
+        self.assertContains(listing, f'<a class="module" href="?mode=view&amp;id={group.pk}">')
+        self.assertContains(listing, 'href="?mode=create"')
+        self.assertNotContains(listing, 'name="name"')
+
+        self.assertContains(self.client.get(reverse(self.url_name), {"mode": "create"}), 'name="name"')
+        card = self.get("view", group.pk)
+        self.assertContains(card, f"<dt>ID</dt><dd>{group.pk}</dd>")
+        self.assertContains(card, f"?mode=edit&amp;id={group.pk}")
+        self.assertContains(card, f"?mode=delete&amp;id={group.pk}")
 
     def test_edit_form_and_update(self):
         group = services.create_technical_group("Стандарт")
@@ -82,7 +95,7 @@ class CollectionAdminTests(AdminCase):
 
     def test_create_requires_group(self):
         response = self.post("create", name="Катакомбы", technical_group_id="")
-        self.assertContains(response, "Выберите техническую группу.")
+        self.assertContains(response, "Выберите группу.")
         self.assertContains(response, 'value="Катакомбы"')
 
         self.post("create", name="Катакомбы", technical_group_id=self.standard.pk)
@@ -155,7 +168,7 @@ class TagAdminTests(AdminCase):
         self.get()  # «Отмена» открывает страницу заново
         self.assertEqual(self.metal.resources.count(), 2)
 
-        self.assertContains(self.get("view_tag", self.metal.pk), "Элемент «Ревизионный люк»")
+        self.assertContains(self.get("view_tag", self.metal.pk), "Модуль «Ревизионный люк»")
 
         self.post("delete_tag", self.metal.pk)
         self.assertFalse(Tag.objects.exists())

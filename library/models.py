@@ -96,12 +96,22 @@ class Tag(NamedModel):
         ]
 
 
+class CatalogType(models.TextChoices):
+    """Типы в меню каталога. В базе не хранятся: тип следует из вида и признака шаблона."""
+
+    MODELS = "models", "Готовые модели"
+    TEMPLATES = "templates", "Шаблоны"
+    MODULES = "modules", "Модули"
+    CUTTERS = "cutters", "Вырезы"
+
+
 class Resource(NamedModel):
-    """Плитка или элемент: одна карточка каталога с одним текущим STL."""
+    """Плитка, модуль или вырез: одна карточка каталога с одним текущим STL."""
 
     class Kind(models.TextChoices):
         TILE = "tile", "Модель"
-        ELEMENT = "element", "Элемент"
+        ELEMENT = "element", "Модуль"
+        CUTTER = "cutter", "Вырез"
 
     class CellShape(models.TextChoices):
         RECTANGLE = "rectangle", "Прямоугольник"
@@ -119,16 +129,22 @@ class Resource(NamedModel):
     size_y_mm = models.FloatField("габарит Y, мм")
     size_z_mm = models.FloatField("габарит Z, мм")
     geometry_report = models.JSONField("результаты проверки", default=dict)
-    preview = models.FileField("превью", upload_to="previews/")
+    # Пустое только у вырезов, перенесённых из полей модуля: превью рисует браузер,
+    # и оно появляется при первом открытии карточки.
+    preview = models.FileField("превью", upload_to="previews/", blank=True)
 
-    # Только для элементов: объём, который вычитают из плитки перед установкой элемента.
-    # Лежит в тех же координатах, что и STL элемента, и хранится так же байт в байт.
-    cutter = models.FileField("вырез", upload_to="cutters/", blank=True)
-    cutter_original_name = models.CharField("исходное имя файла выреза", max_length=255, blank=True)
-    cutter_sha256 = models.CharField("SHA-256 выреза", max_length=64, blank=True)
-    cutter_report = models.JSONField("результаты проверки выреза", default=dict, blank=True)
+    # Только для модулей: вырез — ресурс с объёмом, который вычитают из плитки перед
+    # установкой модуля. Его STL лежит в тех же координатах, что и STL модуля.
+    cutter = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="modules",
+        verbose_name="вырез",
+    )
 
-    # Только для плиток. У элемента связей с техническими группами нет.
+    # Только для плиток. У модуля связей с техническими группами нет.
     technical_group = models.ForeignKey(
         TechnicalGroup,
         on_delete=models.PROTECT,
@@ -155,18 +171,30 @@ class Resource(NamedModel):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(kind="tile", technical_group__isnull=False, cell_shape="rectangle", cutter="")
+                    Q(
+                        kind="tile",
+                        technical_group__isnull=False,
+                        cell_shape="rectangle",
+                        cutter__isnull=True,
+                    )
                     | Q(
                         kind="element",
                         technical_group__isnull=True,
                         cell_shape="",
                         is_template=False,
                     )
+                    | Q(
+                        kind="cutter",
+                        technical_group__isnull=True,
+                        cell_shape="",
+                        is_template=False,
+                        cutter__isnull=True,
+                    )
                 ),
                 name="resource_tile_fields_match_kind",
                 violation_error_message=(
-                    "Плитке нужны техническая группа и форма клетки, выреза у неё нет. "
-                    "У элемента нет группы, формы клетки и признака шаблона."
+                    "Плитке нужны техническая группа и форма клетки. У модуля и выреза нет "
+                    "группы, формы клетки и признака шаблона. Вырез привязывают только к модулю."
                 ),
             ),
         ]
@@ -176,14 +204,21 @@ class Resource(NamedModel):
         return self.kind == self.Kind.TILE
 
     @property
-    def is_asset(self):
-        """Шаблоны и элементы лежат в списке ассетов, остальные плитки — в каталоге."""
-        return not self.is_tile or self.is_template
+    def is_module(self):
+        return self.kind == self.Kind.ELEMENT
+
+    @property
+    def is_cutter(self):
+        return self.kind == self.Kind.CUTTER
+
+    @property
+    def catalog_type(self):
+        if self.is_cutter:
+            return CatalogType.CUTTERS
+        if self.is_module:
+            return CatalogType.MODULES
+        return CatalogType.TEMPLATES if self.is_template else CatalogType.MODELS
 
     @property
     def geometry_warnings(self):
         return [geometry.warning_text(**w) for w in self.geometry_report.get("warnings", [])]
-
-    @property
-    def cutter_warnings(self):
-        return [geometry.warning_text(**w) for w in self.cutter_report.get("warnings", [])]

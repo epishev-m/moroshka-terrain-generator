@@ -8,20 +8,34 @@ const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
 const cutterInput = document.getElementById("import-cutter");
 const previewInput = document.getElementById("import-preview");
+const cutterPreviewInput = document.getElementById("import-cutter-preview");
 const details = document.getElementById("import-details");
 const status = document.getElementById("import-viewer-status");
-const viewer = createViewer(document.getElementById("import-viewer"));
+const container = document.getElementById("import-viewer");
+const viewer = createViewer(container);
+const HINT = "Модель центрируется только в кадре, файл не меняется.";
 
 let previewReady = false;
+let cutterPreviewReady = false;
 let generation = 0;
 
 // Превью уходит на сервер обычным файлом формы: поле вне #import-details
 // переживает ответы сервера, а большое скрытое текстовое поле Django отклонит.
-function setPreview(blob) {
+function fill(input, blob) {
   const transfer = new DataTransfer();
   if (blob) transfer.items.add(new File([blob], "preview.png", { type: "image/png" }));
-  previewInput.files = transfer.files;
+  input.files = transfer.files;
+}
+
+function setPreview(blob) {
+  fill(previewInput, blob);
   previewReady = Boolean(blob);
+  sync();
+}
+
+function setCutterPreview(blob) {
+  fill(cutterPreviewInput, blob);
+  cutterPreviewReady = Boolean(blob);
   sync();
 }
 
@@ -32,15 +46,20 @@ function sync() {
     block.disabled = !isTile;
   }
   if (cutterInput) {
-    // Отключённое поле не уходит на сервер: у плитки выреза нет.
-    cutterInput.disabled = isTile;
-    cutterInput.closest("label").hidden = isTile;
+    // Отключённое поле не уходит на сервер: вырез прикладывают только к модулю.
+    const noCutter = kind.value !== "element";
+    cutterInput.disabled = noCutter;
+    cutterPreviewInput.disabled = noCutter;
+    cutterInput.closest("label").hidden = noCutter;
   }
   syncCollections(details);
   const save = details.querySelector("#import-save");
   if (save) {
-    save.disabled = !previewReady;
-    details.querySelector("#import-save-hint").hidden = previewReady;
+    // Вырез становится отдельным ресурсом, ему нужно своё превью.
+    const cutterChosen = Boolean(cutterInput && !cutterInput.disabled && cutterInput.files.length);
+    const ready = previewReady && (!cutterChosen || cutterPreviewReady);
+    save.disabled = !ready;
+    details.querySelector("#import-save-hint").hidden = ready;
   }
 }
 
@@ -50,8 +69,8 @@ let batchMode = false;
 let shown = null;
 let queue = Promise.resolve();
 
-// Элемент и его вырез показываются на отдельных вкладках окна просмотра.
-// Превью рисуется только по элементу.
+// Модуль и его вырез показываются на отдельных вкладках окна просмотра.
+// У каждого своё превью.
 const tabs = document.getElementById("viewer-tabs");
 let cutter = null;
 let tab = "element";
@@ -89,9 +108,14 @@ tabs?.addEventListener("click", (event) => {
 
 cutterInput?.addEventListener("change", async () => {
   const file = cutterInput.files[0];
+  setCutterPreview(null);
   let parsed = null;
+  let blob = null;
   try {
-    if (file) parsed = parseSTL(await file.arrayBuffer());
+    if (file) {
+      parsed = parseSTL(await file.arrayBuffer());
+      blob = await renderPreview(parsed);
+    }
   } catch (error) {
     // Причину отказа назовёт сервер при проверке.
   }
@@ -99,6 +123,7 @@ cutterInput?.addEventListener("change", async () => {
     parsed?.dispose();
     return;
   }
+  setCutterPreview(blob);
   const previous = cutter;
   cutter = parsed;
   // Только что выбранный вырез сразу виден на своей вкладке.
@@ -177,8 +202,8 @@ async function prepareBatch(files, current) {
   start.addEventListener("click", async () => {
     const form = fileInput.form;
     if (!form.reportValidity()) return;
-    // Вырез относится к одному элементу, набору файлов его не раздаём.
-    const common = [...new FormData(form)].filter(([name]) => !["stl", "preview", "cutter"].includes(name));
+    // Вырез относится к одному модулю, набору файлов его не раздаём.
+    const common = [...new FormData(form)].filter(([name]) => !["stl", "preview", "cutter", "cutter_preview"].includes(name));
     for (const row of rows) row.common = common;
     start.hidden = true;
     const locked = [fileInput, kind, details.querySelector("#batch-fields")];
@@ -211,6 +236,9 @@ fileInput.addEventListener("change", async () => {
   const files = [...fileInput.files];
   batchMode = files.length > 1;
   setPreview(null);
+  // На странице импорта окна просмотра нет, пока файл не выбран. Показать его
+  // нужно до модели: в скрытом окне кадр считается по нулевому размеру.
+  if (!container.dataset.model) container.closest(".stage").hidden = files.length === 0;
   show(null);
   status.textContent = "";
   if (batchMode) {
@@ -223,6 +251,7 @@ fileInput.addEventListener("change", async () => {
     const geometry = parseSTL(await file.arrayBuffer());
     if (current !== generation) return;
     show(geometry);
+    if (container.dataset.model) status.textContent = `Показан новый файл. ${HINT}`;
     const blob = await renderPreview(geometry);
     if (current === generation) setPreview(blob);
   } catch (error) {
@@ -238,3 +267,20 @@ kind?.addEventListener("change", () => {
 });
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);
+
+// На странице замены до выбора файла в окне видна текущая модель ресурса.
+if (container.dataset.model) {
+  try {
+    const response = await fetch(container.dataset.model);
+    if (!response.ok) throw new Error(response.statusText);
+    const geometry = parseSTL(await response.arrayBuffer());
+    if (generation === 0) {
+      show(geometry);
+      status.textContent = `Показан текущий файл. Новый появится здесь после выбора. ${HINT}`;
+    } else {
+      geometry.dispose();
+    }
+  } catch (error) {
+    if (generation === 0) status.textContent = "Браузер не смог показать текущую модель. Новая появится здесь после выбора файла.";
+  }
+}

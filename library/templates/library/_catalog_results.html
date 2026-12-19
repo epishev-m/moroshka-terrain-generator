@@ -7,7 +7,7 @@
   {% for resource in resources %}
   <a class="card" href="{% url 'library:resource_detail' resource.pk %}">
     <div class="art">
-      <img src="{% url 'library:resource_preview' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" alt="" loading="lazy">
+      {% if resource.preview %}<img src="{% url 'library:resource_preview' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" alt="" loading="lazy">{% endif %}
       {% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}
     </div>
     <div class="info">

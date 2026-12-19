@@ -1,11 +1,20 @@
-<div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="false">
-  {% include "library/_admin_error.html" %}
-  <form method="post" class="create">
+<div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
+  {% if mode == "create_group" %}
+  <a class="back" href="{{ request.path }}">← Теги</a>
+  <div class="row"><h1>Новая группа тегов</h1></div>
+  <form method="post" class="panel edit narrow">
     {% csrf_token %}
     <input type="hidden" name="action" value="create_group">
-    <input type="text" name="name" required maxlength="200" placeholder="Название новой группы тегов" aria-label="Название новой группы тегов"{% if mode == "create_group" %} value="{{ draft.name }}"{% endif %}>
-    <button class="primary">＋ Добавить группу</button>
+    {% include "library/_admin_error.html" %}
+    <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
+    <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
   </form>
+  {% else %}
+  <div class="row">
+    <h1>Теги</h1>
+    <a class="button primary icon-button" href="?mode=create_group" title="Добавить группу" aria-label="Добавить группу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+  </div>
+  {% include "library/_admin_error.html" %}
   <p class="muted summary">{% if tag_groups %}Групп тегов: {{ tag_groups|length }}{% else %}Групп тегов пока нет.{% endif %}</p>
   <div class="grid wide">
     {% for tag_group in tag_groups %}
@@ -17,7 +26,7 @@
         <input type="hidden" name="action" value="update_group">
         <input type="hidden" name="id" value="{{ tag_group.id }}">
         <label>Название группы <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
-        <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+        <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
       </form>
       {% endwith %}
       {% else %}
@@ -25,20 +34,20 @@
       {% if mode == "delete_group" and mode_id == tag_group.id %}
         {% if tag_group.tags.all %}
         <p>Удалить можно только пустую группу. Сначала удалите её теги или перенесите их в другие группы. Тегов: {{ tag_group.tags.all|length }}.</p>
-        <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+        <div class="toolbar"><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Закрыть</a></div>
         {% else %}
         <form method="post">
           {% csrf_token %}
           <input type="hidden" name="action" value="delete_group">
           <input type="hidden" name="id" value="{{ tag_group.id }}">
           <p>Удалить пустую группу тегов?</p>
-          <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+          <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
         </form>
         {% endif %}
       {% else %}
-      <div class="actions">
-        <a href="?mode=edit_group&amp;id={{ tag_group.id }}">Переименовать</a>
-        <a href="?mode=delete_group&amp;id={{ tag_group.id }}">Удалить группу</a>
+      <div class="toolbar">
+        <a class="button with-icon" href="?mode=edit_group&amp;id={{ tag_group.id }}">{% include "library/_icon.html" with icon="edit" %}Переименовать</a>
+        <a class="button with-icon" href="?mode=delete_group&amp;id={{ tag_group.id }}">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
       </div>
       {% endif %}
       {% endif %}
@@ -60,7 +69,7 @@
                 {% endfor %}
               </select>
             </label>
-            <div class="actions"><button class="primary">Сохранить</button><a href="{{ request.path }}">Отмена</a></div>
+            <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
           </form>
           {% endwith %}
           {% else %}
@@ -72,16 +81,16 @@
             <input type="hidden" name="action" value="delete_tag">
             <input type="hidden" name="id" value="{{ tag.id }}">
             <p>Удалить тег? Связанных ресурсов: {{ tag.resource_count }}. Тег будет снят с них, сами ресурсы и их остальные теги сохранятся.</p>
-            <div class="actions"><button class="danger">Удалить</button><a href="{{ request.path }}">Отмена</a></div>
+            <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
           </form>
           {% elif mode == "view_tag" and mode_id == tag.id %}
             {% include "library/_admin_related.html" with empty="Тег не назначен ни одному ресурсу." %}
-            <div class="actions"><a href="{{ request.path }}">Закрыть</a></div>
+            <div class="toolbar"><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Закрыть</a></div>
           {% else %}
           <span class="actions inline">
-            <a href="?mode=view_tag&amp;id={{ tag.id }}">Просмотреть</a>
-            <a href="?mode=edit_tag&amp;id={{ tag.id }}">Изменить</a>
-            <a href="?mode=delete_tag&amp;id={{ tag.id }}">Удалить</a>
+            <a class="button with-icon small" href="?mode=view_tag&amp;id={{ tag.id }}">{% include "library/_icon.html" with icon="view" %}Просмотреть</a>
+            <a class="button with-icon small" href="?mode=edit_tag&amp;id={{ tag.id }}">{% include "library/_icon.html" with icon="edit" %}Изменить</a>
+            <a class="button with-icon small" href="?mode=delete_tag&amp;id={{ tag.id }}">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
           </span>
           {% endif %}
           {% endif %}
@@ -95,9 +104,10 @@
         <input type="hidden" name="action" value="create_tag">
         <input type="hidden" name="id" value="{{ tag_group.id }}">
         <input type="text" name="name" required maxlength="200" placeholder="Новый тег" aria-label="Новый тег в группе {{ tag_group.name }}"{% if mode == "create_tag" and mode_id == tag_group.id %} value="{{ draft.name }}"{% endif %}>
-        <button>＋ Добавить</button>
+        <button class="icon-button" title="Добавить тег" aria-label="Добавить тег"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </form>
     </article>
     {% endfor %}
   </div>
+  {% endif %}
 </div>

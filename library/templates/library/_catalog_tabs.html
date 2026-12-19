@@ -1,5 +1,0 @@
-<nav class="tabs" id="tabs" aria-label="Тип ресурса"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {% for key, label, url in tabs %}
-  <a href="{{ url }}"{% if key == tab %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
-  {% endfor %}
-</nav>
