@@ -3,6 +3,7 @@
 __pycache__/
 private/
 out/
+/ux-audit/
 data/
 *.sqlite3
 *.stl
