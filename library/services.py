@@ -18,7 +18,7 @@ import geometry
 from .models import (
     CatalogType,
     Collection,
-    Module,
+    Component,
     NamedModel,
     Product,
     StlModel,
@@ -187,10 +187,10 @@ def delete_tag(tag_id):
 
 
 def tag_usage(tag_id):
-    """Ресурсы с этим тегом. У модели, модуля и изделия теги свои."""
+    """Ресурсы с этим тегом. У модели, компонента и изделия теги свои."""
     return [
         f"{resource.kind_label} «{resource.name}»"
-        for model in (Product, StlModel, Module)
+        for model in (Product, StlModel, Component)
         for resource in model.objects.filter(tags=tag_id)
     ]
 
@@ -221,9 +221,10 @@ class STLCheck:
 
 @dataclass
 class ModelSource:
-    """Откуда изделие или модуль берёт модель: из каталога или из проверенного файла.
+    """Откуда изделие или компонент берёт модель: из каталога или из проверенного файла.
 
     Заполнено одно из двух: model_id или check с именем файла и превью.
+    name и description задают новой модели свои название и описание. Без name модель называется по ресурсу.
     label подставляется перед текстом отказа, чтобы было видно, о каком файле речь.
     """
 
@@ -233,6 +234,8 @@ class ModelSource:
     preview_png: bytes = b""
     allow_duplicate: bool = False
     label: str = ""
+    name: str = ""
+    description: str = ""
 
 
 def _find_duplicates(sha256):
@@ -308,8 +311,8 @@ def _saving_files():
         raise
 
 
-def _cutter_title(module_name):
-    return module_name[: NAME_MAX_LENGTH - len(CUTTER_SUFFIX)] + CUTTER_SUFFIX
+def _cutter_title(component_name):
+    return component_name[: NAME_MAX_LENGTH - len(CUTTER_SUFFIX)] + CUTTER_SUFFIX
 
 
 def _new_model(check, *, name, stl_name, preview_png, allow_duplicate, saved_files, label=""):
@@ -329,19 +332,23 @@ def _model_from(source, name, saved_files):
         raise LibraryError("Укажите модель: загрузите файл STL или выберите модель из каталога.")
     if source.model_id not in (None, ""):
         return _chosen(StlModel, source.model_id, f"{source.label}Выбранная модель не найдена.")
-    return _new_model(
+    model = _new_model(
         source.check,
-        name=name,
+        name=_clean_name(source.name) if source.name.strip() else name,
         stl_name=source.stl_name,
         preview_png=source.preview_png,
         allow_duplicate=source.allow_duplicate,
         saved_files=saved_files,
         label=source.label,
     )
+    if source.description.strip():
+        model.description = source.description.strip()
+        model.save()
+    return model
 
 
 def _require_distinct(model, cutter):
-    if cutter is not None and cutter.pk == model.pk:
+    if model is not None and cutter is not None and cutter.pk == model.pk:
         raise LibraryError("Модель детали и модель выреза должны быть разными.")
 
 
@@ -400,24 +407,24 @@ def create_product(*, source, name, description="", tag_ids=(), technical_group_
     return product
 
 
-def create_module(*, source, cutter_source=None, name, description="", tag_ids=()):
-    """Создать модуль со ссылкой на модель детали и, если задан, на модель выреза.
+def create_component(*, source, cutter_source=None, name, description="", tag_ids=()):
+    """Создать компонент. Модель детали и модель выреза необязательны: без source и cutter_source ссылок нет.
 
-    Отказ по любому из файлов не оставляет ни модуля, ни моделей, ни файлов.
+    Отказ по любому из файлов не оставляет ни компонента, ни моделей, ни файлов.
     """
     name = _clean_name(name)
     with _saving_files() as saved_files:
         tags = _chosen_many(Tag, tag_ids, STALE_TAG)
-        model = _model_from(source, name, saved_files)
+        model = _model_from(source, name, saved_files) if source is not None else None
         cutter = None
         if cutter_source is not None:
             cutter = _model_from(cutter_source, _cutter_title(name), saved_files)
             _require_distinct(model, cutter)
-        module = Module.objects.create(
+        component = Component.objects.create(
             name=name, description=description.strip(), model=model, cutter=cutter
         )
-        module.tags.set(tags)
-    return module
+        component.tags.set(tags)
+    return component
 
 
 def _update_common(resource, name, description, tag_ids):
@@ -435,8 +442,8 @@ def update_model(model_id, *, name, description="", tag_ids=()):
 
 
 @transaction.atomic
-def update_module(module_id, *, name, description="", tag_ids=()):
-    return _update_common(_locked(Module, module_id), name, description, tag_ids)
+def update_component(component_id, *, name, description="", tag_ids=()):
+    return _update_common(_locked(Component, component_id), name, description, tag_ids)
 
 
 @transaction.atomic
@@ -493,35 +500,44 @@ def set_product_model(product_id, source):
     return product
 
 
-def set_module_model(module_id, source):
-    """Сменить модель детали. Отвязать её нельзя, прежняя модель остаётся в каталоге."""
+def set_component_model(component_id, source):
+    """Сменить модель детали. Прежняя модель остаётся в каталоге."""
     with _saving_files() as saved_files:
-        module = _locked(Module, module_id)
-        model = _model_from(source, module.name, saved_files)
-        _require_distinct(model, module.cutter)
-        module.model = model
-        module.save()
-    return module
+        component = _locked(Component, component_id)
+        model = _model_from(source, component.name, saved_files)
+        _require_distinct(model, component.cutter)
+        component.model = model
+        component.save()
+    return component
 
 
-def set_module_cutter(module_id, source):
-    """Назначить модулю вырез. Прежний вырез остаётся в каталоге."""
+def set_component_cutter(component_id, source):
+    """Назначить компоненту вырез. Прежний вырез остаётся в каталоге."""
     with _saving_files() as saved_files:
-        module = _locked(Module, module_id)
-        cutter = _model_from(source, _cutter_title(module.name), saved_files)
-        _require_distinct(module.model, cutter)
-        module.cutter = cutter
-        module.save()
-    return module
+        component = _locked(Component, component_id)
+        cutter = _model_from(source, _cutter_title(component.name), saved_files)
+        _require_distinct(component.model, cutter)
+        component.cutter = cutter
+        component.save()
+    return component
 
 
 @transaction.atomic
-def remove_module_cutter(module_id):
-    """Снять ссылку модуля на вырез. Сама модель остаётся в каталоге."""
-    module = _locked(Module, module_id)
-    module.cutter = None
-    module.save()
-    return module
+def remove_component_model(component_id):
+    """Снять ссылку компонента на модель детали. Сама модель остаётся в каталоге."""
+    component = _locked(Component, component_id)
+    component.model = None
+    component.save()
+    return component
+
+
+@transaction.atomic
+def remove_component_cutter(component_id):
+    """Снять ссылку компонента на вырез. Сама модель остаётся в каталоге."""
+    component = _locked(Component, component_id)
+    component.cutter = None
+    component.save()
+    return component
 
 
 def add_missing_preview(model_id, preview_png):
@@ -546,27 +562,27 @@ def _own_files(model):
 @dataclass
 class ModelUsage:
     products: list
-    part_modules: list
-    cutter_modules: list
+    part_components: list
+    cutter_components: list
 
     def __bool__(self):
-        return bool(self.products or self.part_modules or self.cutter_modules)
+        return bool(self.products or self.part_components or self.cutter_components)
 
     @property
     def dependencies(self):
         return (
             [f"Изделие «{product.name}»" for product in self.products]
-            + [f"Модуль «{module.name}»" for module in self.part_modules]
-            + [f"Модуль «{module.name}», вырез" for module in self.cutter_modules]
+            + [f"Компонент «{component.name}»" for component in self.part_components]
+            + [f"Компонент «{component.name}», вырез" for component in self.cutter_components]
         )
 
 
 def model_usage(model_id):
-    """Где используется модель: изделия, модули с ней как деталью и как вырезом."""
+    """Где используется модель: изделия, компоненты с ней как деталью и как вырезом."""
     return ModelUsage(
         list(Product.objects.filter(model_id=model_id)),
-        list(Module.objects.filter(model_id=model_id)),
-        list(Module.objects.filter(cutter_id=model_id)),
+        list(Component.objects.filter(model_id=model_id)),
+        list(Component.objects.filter(cutter_id=model_id)),
     )
 
 
@@ -577,7 +593,7 @@ def delete_model(model_id):
         usage = model_usage(model.pk)
         if usage:
             raise LibraryError(
-                f"Модель «{model.name}» нельзя удалить, пока на неё ссылаются изделия или модули.",
+                f"Модель «{model.name}» нельзя удалить, пока на неё ссылаются изделия или компоненты.",
                 usage.dependencies,
             )
         files = _own_files(model)
@@ -592,15 +608,15 @@ def delete_product(product_id):
 
 
 @transaction.atomic
-def delete_module(module_id):
-    """Удалить модуль. Модели детали и выреза остаются в каталоге."""
-    _locked(Module, module_id).delete()
+def delete_component(component_id):
+    """Удалить компонент. Модели детали и выреза остаются в каталоге."""
+    _locked(Component, component_id).delete()
 
 
 CATALOG_MODEL = {
     CatalogType.PRODUCTS: Product,
     CatalogType.MODELS: StlModel,
-    CatalogType.MODULES: Module,
+    CatalogType.COMPONENTS: Component,
 }
 
 
@@ -609,7 +625,7 @@ def library_summary():
     return {
         "products": Product.objects.count(),
         "models": StlModel.objects.count(),
-        "modules": Module.objects.count(),
+        "components": Component.objects.count(),
         "groups": TechnicalGroup.objects.count(),
         "collections": Collection.objects.count(),
         "tag_groups": TagGroup.objects.count(),
@@ -629,7 +645,7 @@ def find_resources(
     """Выдача одного типа каталога по правилам из docs/library.md, «Навигация».
 
     Поиск и теги сравниваются со свойствами самого ресурса, а не его модели.
-    Группы и коллекции есть только у изделий, для моделей и модулей они не учитываются.
+    Группы и коллекции есть только у изделий, для моделей и компонентов они не учитываются.
     """
     resources = CATALOG_MODEL[CatalogType(catalog_type)].objects.all()
     needle = normalize_name(query or "")

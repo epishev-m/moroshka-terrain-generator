@@ -79,7 +79,7 @@ async function load(url) {
   return parseSTL(await response.arrayBuffer());
 }
 
-// Деталь модуля и его вырез показываются на вкладках одного окна. Вырез загружается
+// Деталь компонента и его вырез показываются на вкладках одного окна. Вырез загружается
 // при первом открытии своей вкладки.
 const models = new Map();
 let viewer = null;
@@ -201,7 +201,7 @@ function setupReplacement() {
 }
 setupReplacement();
 
-// Смена модели в карточке изделия или модуля. Модель из каталога назначается сразу.
+// Смена модели в карточке изделия или компонента. Модель из каталога назначается сразу.
 // Новый файл сначала проверяет сервер: итог, предупреждения и дубликаты видны в окне
 // до сохранения. Обе дороги отправляют одну форму.
 function setupLinks() {
@@ -274,5 +274,5 @@ function setupLinks() {
 }
 setupLinks();
 
-const geometry = await show(primaryUrl);
+const geometry = primaryUrl ? await show(primaryUrl) : null;
 if (geometry && container.dataset.previewUrl) savePreview(geometry);

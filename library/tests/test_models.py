@@ -3,7 +3,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 
-from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup, normalize_name
+from library.models import Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup, normalize_name
 
 _hashes = iter(range(1, 10**6))
 
@@ -31,10 +31,10 @@ def make_product(name="Плита", group=None, model=None, tags=(), collections
     return product
 
 
-def make_module(name="Люк", model=None, cutter=None, tags=()):
-    module = Module.objects.create(name=name, model=model or make_model(name), cutter=cutter)
-    module.tags.set(tags)
-    return module
+def make_component(name="Люк", model=None, cutter=None, tags=()):
+    component = Component.objects.create(name=name, model=model or make_model(name), cutter=cutter)
+    component.tags.set(tags)
+    return component
 
 
 class NormalizedNameTests(TestCase):
@@ -87,25 +87,23 @@ class EntityTests(TestCase):
         product = make_product(group=self.group)
         self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
 
-    def test_module_requires_part_model_and_may_have_no_cutter(self):
-        """Сценарии: модуль без модели создать нельзя, деталь нельзя отвязать."""
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Module.objects.create(name="Люк")
-        module = make_module()
-        self.assertIsNone(module.cutter)
-        module.model = None
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            module.save()
+    def test_component_may_have_no_cutter_and_lose_its_part_model(self):
+        """Сценарий: отвязать модель детали."""
+        component = make_component()
+        self.assertIsNone(component.cutter)
+        component.model = None
+        component.save()
+        self.assertIsNone(Component.objects.get().model)
 
     def test_database_rejects_cutter_equal_to_part(self):
-        """Сценарий: назначить вырезом модуля его же модель детали."""
+        """Сценарий: назначить вырезом компонента его же модель детали."""
         model = make_model()
         with self.assertRaises(IntegrityError), transaction.atomic():
-            Module.objects.create(name="Люк", model=model, cutter=model)
+            Component.objects.create(name="Люк", model=model, cutter=model)
 
     def test_referenced_model_is_protected(self):
         part, cutter, floor = make_model("Деталь"), make_model("Вырез"), make_model("Пол")
-        make_module(model=part, cutter=cutter)
+        make_component(model=part, cutter=cutter)
         make_product(group=self.group, model=floor)
         for model in (part, cutter, floor):
             with self.subTest(model.name), self.assertRaises(ProtectedError):

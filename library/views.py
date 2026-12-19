@@ -17,7 +17,7 @@ from django.views.decorators.http import require_POST
 import geometry
 
 from . import services
-from .models import CatalogType, Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
+from .models import CatalogType, Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup
 from .services import DuplicateSTL, LibraryError, ModelSource
 
 NO_COLLECTION = "none"
@@ -33,7 +33,7 @@ ADMIN_SECTIONS = [
 RELATED = {
     CatalogType.PRODUCTS: (("model", "technical_group"), ("tags__group", "collections")),
     CatalogType.MODELS: ((), ("tags__group",)),
-    CatalogType.MODULES: (("model", "cutter"), ("tags__group",)),
+    CatalogType.COMPONENTS: (("model", "cutter"), ("tags__group",)),
 }
 
 
@@ -211,7 +211,7 @@ def _posted_type(request):
     return CatalogType(catalog_type)
 
 
-def _import_details(request, catalog_type, part=None, cutter=None, error=None, name=None):
+def _import_details(request, catalog_type, part=None, cutter=None, error=None, name=None, cutter_name=None):
     """Часть окна импорта под выбором модели: итог проверки и поля ресурса."""
     post = request.POST
     context = {
@@ -220,12 +220,15 @@ def _import_details(request, catalog_type, part=None, cutter=None, error=None, n
         "cutter": cutter,
         "error": error,
         "values": post,
-        # На вкладке «Модели» дубликат открывают, изделию и модулю его можно назначить.
+        # На вкладке «Модели» дубликат открывают, изделию и компоненту его можно назначить.
         "use_existing": catalog_type != CatalogType.MODELS,
     }
-    if part:
+    # Свойства компонента видны и без модели: окно открывается сразу целиком.
+    if part or catalog_type == CatalogType.COMPONENTS:
         context.update(
             name=post.get("name", "") if name is None else name,
+            model_name=post.get("model_name", "") if name is None else name,
+            cutter_name=post.get("cutter_model_name", "") if cutter_name is None else cutter_name,
             tag_groups=TagGroup.objects.prefetch_related("tags"),
             groups=TechnicalGroup.objects.prefetch_related("collections"),
             chosen_tags=set(post.getlist("tags")),
@@ -235,21 +238,24 @@ def _import_details(request, catalog_type, part=None, cutter=None, error=None, n
 
 
 def _import_sources(request, catalog_type, found):
-    """Источники модели и выреза из формы импорта. Уже разобранное копится в found для показа при отказе."""
+    """Источники модели и выреза из формы импорта. Уже разобранное копится в found для показа при отказе.
+
+    Модель обязательна изделию и модели. Компонент можно создать без основы и без выреза.
+    """
     found["source"] = _source(request)
     found["part"] = _source_facts(found["source"])
     if catalog_type == CatalogType.MODELS and (found["source"] is None or found["source"].check is None):
         raise LibraryError("Выберите файл STL.")
-    if found["part"] is None:
-        raise LibraryError("Укажите модель: загрузите файл STL или выберите модель из каталога.")
-    if catalog_type == CatalogType.MODULES:
+    if catalog_type == CatalogType.COMPONENTS:
         found["cutter_source"] = _source(request, "cutter", services.CUTTER_LABEL)
         found["cutter"] = _source_facts(found["cutter_source"])
+    if found["part"] is None and catalog_type != CatalogType.COMPONENTS:
+        raise LibraryError("Укажите модель: загрузите файл STL или выберите модель из каталога.")
 
 
 @require_POST
 def resource_import_check(request):
-    """Проверка выбранного до сохранения: файла или модели из каталога, у модуля — ещё и выреза."""
+    """Проверка выбранного до сохранения: файла или модели из каталога, у компонента — ещё и выреза."""
     catalog_type = _posted_type(request)
     found = {}
     error = None
@@ -257,14 +263,17 @@ def resource_import_check(request):
         _import_sources(request, catalog_type, found)
     except LibraryError as failure:
         error = failure
-    # Название подставляется только при выборе самой модели: к выбору выреза его уже могли поправить.
+    # Название подставляется только при выборе самого файла или модели: позже его уже могли поправить.
     trigger = request.headers.get("HX-Trigger")
     name = None
     if found.get("part") and trigger == "import-stl":
         name = PurePath(found["source"].stl_name).stem
     elif found.get("part") and trigger == "import-model-id" and not request.POST.get("name", "").strip():
         name = found["part"]["model"].name
-    return _import_details(request, catalog_type, found.get("part"), found.get("cutter"), error, name)
+    cutter_name = None
+    if found.get("cutter_source") and trigger == "import-cutter":
+        cutter_name = PurePath(found["cutter_source"].stl_name).stem
+    return _import_details(request, catalog_type, found.get("part"), found.get("cutter"), error, name, cutter_name)
 
 
 def _create(request, catalog_type, source, cutter_source, name):
@@ -285,7 +294,11 @@ def _create(request, catalog_type, source, cutter_source, name):
             collection_ids=post.getlist("collections"),
             **common,
         )
-    return services.create_module(source=source, cutter_source=cutter_source, **common)
+    for chosen, prefix in ((source, "model"), (cutter_source, "cutter_model")):
+        if chosen is not None and chosen.check is not None:
+            chosen.name = post.get(f"{prefix}_name", "")
+            chosen.description = post.get(f"{prefix}_description", "")
+    return services.create_component(source=source, cutter_source=cutter_source, **common)
 
 
 @require_POST
@@ -325,7 +338,7 @@ def resource_import_batch(request):
 def resource_import_item(request):
     """Один файл из нескольких. Ответ — итог для его строки в списке файлов.
 
-    Файл становится моделью, на вкладках изделий и модулей — ещё и ресурсом со ссылкой на неё.
+    Файл становится моделью, на вкладках изделий и компонентов — ещё и ресурсом со ссылкой на неё.
     """
     catalog_type = _posted_type(request)
     context = {}
@@ -374,7 +387,7 @@ def _card(request, resource, shown, draft=None, **context):
         **_catalog_context(request, resource.catalog_type, QueryDict()),
         **_filter_lists(),
         "resource": resource,
-        # Модель в окне просмотра: сама модель, модель изделия или деталь модуля.
+        # Модель в окне просмотра: сама модель, модель изделия или деталь компонента.
         "shown": shown,
         # Поля окна лежат отдельно: у фильтров списка свои отметки тегов и коллекций.
         "form": _edit_fields(resource, draft),
@@ -473,7 +486,7 @@ def model_replace_check(request, pk):
 
 @require_POST
 def link_check(request):
-    """Проверка файла, загруженного в карточке изделия или модуля вместо текущей модели."""
+    """Проверка файла, загруженного в карточке изделия или компонента вместо текущей модели."""
     slot = "cutter" if request.POST.get("slot") == "cutter" else "model"
     context = {"slot": slot}
     try:
@@ -488,38 +501,40 @@ def link_check(request):
 
 
 def _linked_detail(request, pk, catalog_type):
-    """Карточка изделия или модуля: свои свойства и блоки моделей, на которые ресурс ссылается.
+    """Карточка изделия или компонента: свои свойства и блоки моделей, на которые ресурс ссылается.
 
-    Модель меняют выбором из каталога или загрузкой файла, вырез модуля можно отвязать.
-    Отвязать модель изделия или детали нельзя: такого действия нет.
+    Модель меняют выбором из каталога или загрузкой файла, деталь и вырез компонента можно отвязать.
+    Отвязать модель изделия нельзя: такого действия нет.
     """
-    is_module = catalog_type == CatalogType.MODULES
-    entity = Module if is_module else Product
+    is_component = catalog_type == CatalogType.COMPONENTS
+    entity = Component if is_component else Product
     resource = get_object_or_404(_with_related(entity.objects.all(), catalog_type), pk=pk)
     mode = request.GET.get("mode", "")
     draft = error = link_error = None
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete", "set_link") + (("remove_cutter",) if is_module else ()):
+        if action not in ("update", "delete", "set_link") + (("remove_model", "remove_cutter") if is_component else ()):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
-                (services.delete_module if is_module else services.delete_product)(pk)
+                (services.delete_component if is_component else services.delete_product)(pk)
                 return redirect(_list_url(catalog_type))
             if action == "set_link":
-                to_cutter = is_module and post.get("slot") == "cutter"
+                to_cutter = is_component and post.get("slot") == "cutter"
                 source = _source(request, label=services.CUTTER_LABEL if to_cutter else "")
                 if to_cutter:
-                    services.set_module_cutter(pk, source)
-                elif is_module:
-                    services.set_module_model(pk, source)
+                    services.set_component_cutter(pk, source)
+                elif is_component:
+                    services.set_component_model(pk, source)
                 else:
                     services.set_product_model(pk, source)
+            elif action == "remove_model":
+                services.remove_component_model(pk)
             elif action == "remove_cutter":
-                services.remove_module_cutter(pk)
-            elif is_module:
-                services.update_module(pk, **_properties(post))
+                services.remove_component_cutter(pk)
+            elif is_component:
+                services.update_component(pk, **_properties(post))
             else:
                 services.update_product(
                     pk,
@@ -537,16 +552,17 @@ def _linked_detail(request, pk, catalog_type):
                 link_error = failure
         else:
             return _after_save(request, resource)
-    cutter = resource.cutter if is_module else None
+    cutter = resource.cutter if is_component else None
     return _card(
         request,
         resource,
-        resource.model,
+        # У компонента без основы в окне просмотра показан вырез.
+        resource.model or cutter,
         draft,
         mode=mode,
         error=error,
         link_error=link_error,
-        model_facts=_model_facts(resource.model),
+        model_facts=_model_facts(resource.model) if resource.model else None,
         cutter_facts=_model_facts(cutter) if cutter else None,
     )
 
@@ -555,8 +571,8 @@ def product_detail(request, pk):
     return _linked_detail(request, pk, CatalogType.PRODUCTS)
 
 
-def module_detail(request, pk):
-    return _linked_detail(request, pk, CatalogType.MODULES)
+def component_detail(request, pk):
+    return _linked_detail(request, pk, CatalogType.COMPONENTS)
 
 
 def model_file(request, pk):
@@ -714,11 +730,11 @@ def admin_collections(request):
 
 def admin_tags(request):
     def load(mode, mode_id):
-        # Теги у модели, модуля и изделия свои: связанные ресурсы считаются по всем трём.
+        # Теги у модели, компонента и изделия свои: связанные ресурсы считаются по всем трём.
         tags = Tag.objects.annotate(
             resource_count=Count("products", distinct=True)
             + Count("stl_models", distinct=True)
-            + Count("modules", distinct=True)
+            + Count("components", distinct=True)
         )
         related = services.tag_usage(mode_id) if mode == "view_tag" else []
         return {

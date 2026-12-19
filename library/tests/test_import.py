@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from library import services
-from library.models import Module, Product, StlModel
+from library.models import Component, Product, StlModel
 from library.services import DuplicateSTL, LibraryError, ModelSource
 
 PNG = services.PNG_SIGNATURE + b"synthetic preview"
@@ -70,7 +70,7 @@ class MediaCase(TestCase):
         return services.create_product(source=source, **{**defaults, **fields})
 
     def counts(self):
-        return StlModel.objects.count(), Product.objects.count(), Module.objects.count()
+        return StlModel.objects.count(), Product.objects.count(), Component.objects.count()
 
 
 class ImportModelServiceTests(MediaCase):
@@ -213,14 +213,15 @@ class CreateProductServiceTests(MediaCase):
         self.assertEqual(StlModel.objects.values().get(pk=existing.pk), before)
         self.assertEqual(self.counts(), (2, 2, 0))
 
-    def test_product_and_module_need_a_model(self):
-        """Сценарий: создать изделие или модуль без модели нельзя."""
+    def test_product_needs_a_model_and_component_rejects_a_missing_one(self):
+        """Сценарий: создать изделие без модели нельзя."""
         for source in (None, ModelSource(), ModelSource(model_id=""), ModelSource(model_id=999)):
             with self.subTest(source):
                 with self.assertRaises(LibraryError):
                     self.create_product(source)
-                with self.assertRaises(LibraryError):
-                    services.create_module(source=source, name="Люк")
+                if source is not None:
+                    with self.assertRaises(LibraryError):
+                        services.create_component(source=source, name="Люк")
         self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_collection_of_another_group_cannot_be_assigned(self):
@@ -331,7 +332,7 @@ class ImportModelPageTests(ImportPageCase):
         catalog = reverse("library:catalog")
         self.assertContains(card, f'href="{catalog}?type=models" class="on"')
         self.assertContains(self.client.get(f"{catalog}?type=models"), "Каменная кладка")
-        for other in ("products", "modules"):
+        for other in ("products", "components"):
             self.assertNotContains(self.client.get(f"{catalog}?type={other}"), "Каменная кладка")
         self.assertEqual(self.counts(), (1, 0, 0))
 
@@ -506,7 +507,7 @@ class BatchImportPageTests(ImportPageCase):
         return self.upload("resource_import_item", stl_bytes, file_name, **fields)
 
     def test_import_window_offers_one_file_while_batch_is_switched_off(self):
-        for catalog_type in ("products", "models", "modules"):
+        for catalog_type in ("products", "models", "components"):
             page = self.client.get(reverse("library:catalog"), {"type": catalog_type})
             self.assertNotContains(page, "multiple")
 
@@ -518,7 +519,7 @@ class BatchImportPageTests(ImportPageCase):
         self.assertContains(response, "Камень")
         self.assertNotContains(response, 'name="name"')
         self.assertNotContains(response, 'name="description"')
-        self.assertNotContains(self.client.get(batch, {"type": "modules"}), "technical_group_id")
+        self.assertNotContains(self.client.get(batch, {"type": "components"}), "technical_group_id")
         self.assertEqual(self.client.get(batch).status_code, 404)
 
     def test_each_file_becomes_a_model_and_a_product_with_common_properties(self):
@@ -564,7 +565,7 @@ class BatchImportPageTests(ImportPageCase):
         self.assertEqual(sorted(StlModel.objects.values_list("name", flat=True)), ["copy", "floor"])
         self.assertEqual(self.counts(), (2, 2, 0))
 
-    def test_models_and_modules_tabs_create_their_own_resources(self):
+    def test_models_and_components_tabs_create_their_own_resources(self):
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         self.catalog_type = "models"
         self.send(box_stl(), "Заготовка.stl", tags=[tag.pk])
@@ -572,9 +573,9 @@ class BatchImportPageTests(ImportPageCase):
         self.assertEqual(list(blank.tags.all()), [tag])
         self.assertEqual(self.counts(), (1, 0, 0))
 
-        self.catalog_type = "modules"
+        self.catalog_type = "components"
         self.send(box_stl(extents=(10, 10, 2)), "Люк.stl", tags=[tag.pk])
-        module = Module.objects.get()
-        self.assertEqual((module.name, module.model.name, module.cutter), ("Люк", "Люк", None))
-        self.assertEqual(list(module.tags.all()), [tag])
-        self.assertFalse(module.model.tags.exists())
+        component = Component.objects.get()
+        self.assertEqual((component.name, component.model.name, component.cutter), ("Люк", "Люк", None))
+        self.assertEqual(list(component.tags.all()), [tag])
+        self.assertFalse(component.model.tags.exists())

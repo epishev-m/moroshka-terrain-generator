@@ -2,33 +2,46 @@
 <div id="import-report" hx-swap-oob="innerHTML">{% if part %}
 <dl class="facts aligned">
   {% include "library/_import_source.html" with facts=part slot="model" input="import-stl" %}
+  {# Название и описание компонента стоят над блоком. Здесь данные его основы: новой модели их задают, у модели из каталога только показывают. #}
+  {% if chosen_type == "components" %}
+  {% if part.model %}
+  {% if part.model.description %}<dt>Описание</dt>
+  <dd>{{ part.model.description|linebreaksbr }}</dd>{% endif %}
+  {% else %}
+  <dt><label for="import-model-name">Название</label></dt>
+  <dd><input type="text" name="model_name" id="import-model-name" required maxlength="200" autocomplete="off" value="{{ model_name }}"></dd>
+  <dt><label for="import-model-description">Описание</label></dt>
+  <dd><textarea name="model_description" id="import-model-description" class="autosize" rows="1">{{ values.model_description }}</textarea></dd>
+  {% endif %}
+  {% else %}
   <dt><label for="import-name">Название</label></dt>
-  <dd><input type="text" name="name" id="import-name" required maxlength="200" value="{{ name }}"></dd>
+  <dd><input type="text" name="name" id="import-name" required maxlength="200" autocomplete="off" value="{{ name }}"></dd>
   <dt><label for="import-description">Описание</label></dt>
   <dd><textarea name="description" id="import-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
+  {% endif %}
   {% include "library/_model_facts.html" with facts=part %}
 </dl>
 {% if part.warnings %}<ul class="warnings">{% for warning in part.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
 {% include "library/_duplicates.html" with facts=part slot="model" allow_name="allow_duplicate" %}
+{% if chosen_type == "components" %}<div class="actions">
+  <button type="button" class="with-icon" data-remove-model title="Убрать выбранную основу">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
+</div>{% endif %}
 {% endif %}</div>
 <div id="import-cutter-report" hx-swap-oob="innerHTML">{% if cutter %}
 <dl class="facts aligned">
   {% include "library/_import_source.html" with facts=cutter slot="cutter" input="import-cutter" %}
+  {% if not cutter.model %}
+  <dt><label for="import-cutter-name">Название</label></dt>
+  <dd><input type="text" name="cutter_model_name" id="import-cutter-name" required maxlength="200" autocomplete="off" value="{{ cutter_name }}"></dd>
+  <dt><label for="import-cutter-description">Описание</label></dt>
+  <dd><textarea name="cutter_model_description" id="import-cutter-description" class="autosize" rows="1">{{ values.cutter_model_description }}</textarea></dd>
+  {% endif %}
   {% include "library/_model_facts.html" with facts=cutter %}
 </dl>
 {% if cutter.warnings %}<ul class="warnings">{% for warning in cutter.warnings %}<li>Вырез: {{ warning }}</li>{% endfor %}</ul>{% endif %}
 {% include "library/_duplicates.html" with facts=cutter slot="cutter" allow_name="cutter_allow_duplicate" %}
 <div class="actions">
-  <button type="button" class="with-icon" data-remove-cutter title="Модуль будет создан без выреза">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
+  <button type="button" class="with-icon" data-remove-cutter title="Компонент будет создан без выреза">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
 </div>
 {% endif %}</div>
-{% if part %}
-{% include "library/_resource_fields.html" %}
-
-<div class="actions">
-  <button id="import-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}{% if part.duplicates or cutter.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>
-  <button type="button" class="with-icon" data-import-reset title="Убрать выбранные модели и введённые данные">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
-  <small id="import-save-hint">Кнопка станет доступна, когда будет готово превью.</small>
-  <small class="htmx-indicator" role="status">Сохраняем…</small>
-</div>
-{% endif %}
+{% if part or chosen_type == "components" %}{% include "library/_import_fields.html" %}{% endif %}

@@ -4,7 +4,7 @@ from . import views
 
 app_name = "library"
 
-# У моделей, изделий и модулей свои идентификаторы, поэтому тип стоит в адресе карточки.
+# У моделей, изделий и компонентов свои идентификаторы, поэтому тип стоит в адресе карточки.
 # Файл и превью есть только у модели.
 urlpatterns = [
     path("", views.home, name="home"),
@@ -21,7 +21,7 @@ urlpatterns = [
     path("library/models/<int:pk>/preview.png", views.model_preview, name="model_preview"),
     path("library/models/<int:pk>/download/", views.model_download, name="model_download"),
     path("library/products/<int:pk>/", views.product_detail, name="product_detail"),
-    path("library/modules/<int:pk>/", views.module_detail, name="module_detail"),
+    path("library/components/<int:pk>/", views.component_detail, name="component_detail"),
     path("admin/", views.admin_home, name="admin_home"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),
     path("admin/groups/", views.admin_groups, name="admin_groups"),

@@ -24,7 +24,7 @@
         <div id="resource-file">{% include "library/_resource_file.html" %}</div>
         <dl class="facts aligned joined">
           <dt><label for="resource-name">Название</label></dt>
-          <dd><input type="text" name="name" id="resource-name" required maxlength="200" value="{{ name }}"></dd>
+          <dd><input type="text" name="name" id="resource-name" required maxlength="200" autocomplete="off" value="{{ name }}"></dd>
           <dt><label for="resource-description">Описание</label></dt>
           <dd><textarea name="description" id="resource-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
         </dl>
@@ -43,10 +43,10 @@
         <dl class="facts aligned">
           {% if usage.products %}<dt>Изделия</dt>
           <dd>{% for product in usage.products %}<a class="link" href="{{ product.get_absolute_url }}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
-          {% if usage.part_modules %}<dt>Модули, деталь</dt>
-          <dd>{% for module in usage.part_modules %}<a class="link" href="{{ module.get_absolute_url }}">{{ module.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
-          {% if usage.cutter_modules %}<dt>Модули, вырез</dt>
-          <dd>{% for module in usage.cutter_modules %}<a class="link" href="{{ module.get_absolute_url }}">{{ module.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+          {% if usage.part_components %}<dt>Компоненты, деталь</dt>
+          <dd>{% for component in usage.part_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+          {% if usage.cutter_components %}<dt>Компоненты, вырез</dt>
+          <dd>{% for component in usage.cutter_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
         </dl>
       </div>
       {% endif %}
@@ -57,7 +57,7 @@
       <div>
         <dl class="facts aligned joined">
           <dt><label for="resource-name">Название</label></dt>
-          <dd><input type="text" name="name" id="resource-name" required maxlength="200" value="{{ name }}"></dd>
+          <dd><input type="text" name="name" id="resource-name" required maxlength="200" autocomplete="off" value="{{ name }}"></dd>
           <dt><label for="resource-description">Описание</label></dt>
           <dd><textarea name="description" id="resource-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
           {% if chosen_type == "products" %}
@@ -71,22 +71,27 @@
           <a class="button danger with-icon" href="?mode=delete" data-confirm="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
         </div>
       </div>
-      {% include "library/_model_block.html" with facts=model_facts slot="model" title="Модель" %}
-      {% if chosen_type == "modules" %}{% include "library/_model_block.html" with facts=cutter_facts slot="cutter" title="Вырез" %}{% endif %}
+      {% if chosen_type == "components" %}{% include "library/_model_block.html" with facts=model_facts slot="model" title="Основа" %}{% else %}{% include "library/_model_block.html" with facts=model_facts slot="model" title="Модель" %}{% endif %}
+      {% if chosen_type == "components" %}{% include "library/_model_block.html" with facts=cutter_facts slot="cutter" title="Вырез" %}{% endif %}
       {% endif %}
     </div>
     <div class="panel stage">
       {# Деталь и вырез показываются на вкладках одного окна просмотра, как при импорте. #}
-      {% if cutter_facts %}
+      {% if model_facts and cutter_facts %}
       <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра">
         <button type="button" data-model="{{ shown.viewer_url }}" class="on">Модель</button>
         <button type="button" data-model="{{ cutter_facts.model.viewer_url }}">Вырез</button>
       </nav>
       {% endif %}
+      {% if shown %}
       <div class="viewer" id="resource-viewer" data-model="{{ shown.viewer_url }}"{% if not shown.preview %} data-preview-url="{% url 'library:model_preview' shown.pk %}" data-csrf="{{ csrf_token }}"{% endif %}>
         {% if shown.preview %}<img src="{{ shown.preview_url }}" alt="Превью «{{ shown.name }}»">{% endif %}
       </div>
       <p class="muted viewer-status" hidden></p>
+      {% else %}
+      <div class="viewer" id="resource-viewer"></div>
+      <p class="muted viewer-status">У компонента нет ни основы, ни выреза: показывать нечего.</p>
+      {% endif %}
     </div>
     <div class="panel divided">
       {% include "library/_resource_fields.html" %}
@@ -102,11 +107,11 @@
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
   <div class="row"><h2 id="delete-title">Удаление</h2></div>
   {% if chosen_type == "models" and usage %}
-  <p>Удалить модель «{{ resource.name }}» нельзя, пока на неё ссылаются изделия или модули. Сначала удалите их или назначьте им другую модель.</p>
+  <p>Удалить модель «{{ resource.name }}» нельзя, пока на неё ссылаются изделия или компоненты. Сначала удалите их или назначьте им другую модель.</p>
   <ul class="related">{% for item in usage.dependencies %}<li>{{ item }}</li>{% endfor %}</ul>
   <div class="toolbar"><button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Закрыть</button></div>
   {% else %}
-  <p>{% if chosen_type == "models" %}Удалить модель «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с тегами будут удалены.{% elif chosen_type == "products" %}Удалить изделие «{{ resource.name }}» из библиотеки? Связи с коллекциями и тегами будут удалены. Модель «{{ shown.name }}» останется в каталоге.{% else %}Удалить модуль «{{ resource.name }}» из библиотеки? Связи с тегами будут удалены. Модель детали{% if cutter_facts %} и модель выреза останутся{% else %} останется{% endif %} в каталоге.{% endif %} Корзины нет.</p>
+  <p>{% if chosen_type == "models" %}Удалить модель «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с тегами будут удалены.{% elif chosen_type == "products" %}Удалить изделие «{{ resource.name }}» из библиотеки? Связи с коллекциями и тегами будут удалены. Модель «{{ shown.name }}» останется в каталоге.{% else %}Удалить компонент «{{ resource.name }}» из библиотеки? Связи с тегами будут удалены. Модель детали{% if cutter_facts %} и модель выреза останутся{% else %} останется{% endif %} в каталоге.{% endif %} Корзины нет.</p>
   <form method="post" action="{{ resource.get_absolute_url }}" class="toolbar">
     {% csrf_token %}
     <input type="hidden" name="action" value="delete">

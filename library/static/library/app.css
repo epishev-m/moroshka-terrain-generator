@@ -71,6 +71,7 @@ button, input, select {
 }
 button:hover, select:hover { border-color: #6c9982; }
 :focus-visible { outline: 3px solid #ffbb55; outline-offset: 2px; box-shadow: 0 0 0 2px #193c34; }
+input[name$="name"]:focus-visible, textarea[name$="description"]:focus-visible { outline: none; box-shadow: none; }
 .primary { background: #22664e; color: white; border-color: transparent; }
 
 .row, .tabs {
@@ -576,6 +577,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 #import-cutter-field, .window #import-details:not(:empty), .window .panel.divided, .window .file.divided { border-top: 1px solid var(--border); padding-top: 16px; }
 .window .side > .panel.divided { padding-top: 16px; }
 #import-cutter-field, .window .file.divided { margin-top: 4px; }
+#import-report > .actions { margin-bottom: 16px; }
 .edit label small { display: block; margin-top: 6px; }
 /* Заголовок окна с кнопкой закрытия стоит на месте, прокручивается только форма. */
 .window[open] { display: flex; flex-direction: column; overflow: hidden; }

@@ -102,7 +102,7 @@ class CatalogType(models.TextChoices):
 
     PRODUCTS = "products", "Изделия"
     MODELS = "models", "Модели"
-    MODULES = "modules", "Модули"
+    COMPONENTS = "components", "Компоненты"
 
 
 class StlModel(NamedModel):
@@ -123,7 +123,7 @@ class StlModel(NamedModel):
     size_y_mm = models.FloatField("габарит Y, мм")
     size_z_mm = models.FloatField("габарит Z, мм")
     geometry_report = models.JSONField("результаты проверки", default=dict)
-    # Пустое только у вырезов, перенесённых миграцией 0004 из полей модуля: превью
+    # Пустое только у вырезов, перенесённых миграцией 0004 из полей компонента: превью
     # рисует браузер, и оно появляется при первом открытии карточки.
     preview = models.FileField("превью", upload_to="previews/", blank=True)
 
@@ -172,16 +172,21 @@ class StlModel(NamedModel):
         return geometry.passed_checks(failed)
 
 
-class Module(NamedModel):
+class Component(NamedModel):
     """Деталь, которую встраивают в изделие. Своего файла нет: геометрия — у моделей."""
 
-    catalog_type = CatalogType.MODULES
-    kind_label = "Модуль"
+    catalog_type = CatalogType.COMPONENTS
+    kind_label = "Компонент"
 
     description = models.TextField("описание", blank=True)
-    tags = models.ManyToManyField(Tag, blank=True, related_name="modules", verbose_name="теги")
+    tags = models.ManyToManyField(Tag, blank=True, related_name="components", verbose_name="теги")
     model = models.ForeignKey(
-        StlModel, on_delete=models.PROTECT, related_name="part_modules", verbose_name="модель детали"
+        StlModel,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="part_components",
+        verbose_name="модель детали",
     )
     # Объём, который вычитают из изделия перед установкой детали. Лежит в координатах детали.
     cutter = models.ForeignKey(
@@ -189,7 +194,7 @@ class Module(NamedModel):
         on_delete=models.PROTECT,
         null=True,
         blank=True,
-        related_name="cutter_modules",
+        related_name="cutter_components",
         verbose_name="модель выреза",
     )
 
@@ -198,18 +203,18 @@ class Module(NamedModel):
 
     class Meta:
         ordering = ["name_normalized", "id"]
-        verbose_name = "модуль"
-        verbose_name_plural = "модули"
+        verbose_name = "компонент"
+        verbose_name_plural = "компоненты"
         constraints = [
             models.CheckConstraint(
                 condition=Q(cutter__isnull=True) | ~Q(cutter=F("model")),
-                name="module_cutter_differs_from_model",
+                name="component_cutter_differs_from_model",
                 violation_error_message="Модель детали и модель выреза должны быть разными.",
             ),
         ]
 
     def get_absolute_url(self):
-        return reverse("library:module_detail", args=[self.pk])
+        return reverse("library:component_detail", args=[self.pk])
 
     @property
     def preview_model(self):

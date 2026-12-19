@@ -1,10 +1,10 @@
 from django.test import TestCase
 
 from library import services
-from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup
 from library.services import LibraryError
 
-from .test_models import make_model, make_module, make_product
+from .test_models import make_model, make_component, make_product
 
 
 class NameTests(TestCase):
@@ -44,14 +44,14 @@ class TechnicalGroupTests(TestCase):
         tile.refresh_from_db()
         self.assertEqual(tile.technical_group, self.group)
 
-    def test_delete_without_links_keeps_models_and_modules(self):
-        """Сценарий: удалить группу без связей при наличии моделей и модулей."""
-        module = make_module("Ревизионный люк")
+    def test_delete_without_links_keeps_models_and_components(self):
+        """Сценарий: удалить группу без связей при наличии моделей и компонентов."""
+        component = make_component("Ревизионный люк")
         spare = make_model("Заготовка")
         services.delete_technical_group(self.group.pk)
         self.assertFalse(TechnicalGroup.objects.exists())
-        self.assertTrue(Module.objects.filter(pk=module.pk).exists())
-        self.assertEqual(set(StlModel.objects.all()), {module.model, spare})
+        self.assertTrue(Component.objects.filter(pk=component.pk).exists())
+        self.assertEqual(set(StlModel.objects.all()), {component.model, spare})
 
 
 class CollectionTests(TestCase):
@@ -116,7 +116,7 @@ class TagTests(TestCase):
         self.metal = services.create_tag("Металл", self.material.pk)
         group = services.create_technical_group("Стандарт")
         self.tile = make_product("Бронеплита", group)
-        self.element = make_module("Ревизионный люк")
+        self.element = make_component("Ревизионный люк")
         self.model = make_model("Заготовка")
         self.resources = (self.tile, self.element, self.model)
         self.other_tag = services.create_tag("Sci-Fi", services.create_tag_group("Сеттинг").pk)
@@ -124,7 +124,7 @@ class TagTests(TestCase):
             resource.tags.set([self.metal, self.other_tag])
 
     def tagged(self, tag):
-        return {*tag.products.all(), *tag.modules.all(), *tag.stl_models.all()}
+        return {*tag.products.all(), *tag.components.all(), *tag.stl_models.all()}
 
     def test_duplicate_in_group_is_rejected(self):
         """Сценарий: повторно создать тег «Металл» в группе «Материал»."""
@@ -180,7 +180,7 @@ class TagTests(TestCase):
         self.assertEqual(self.condition.tags.count(), 2)
 
     def test_delete_removes_tag_from_resources_only(self):
-        """Сценарий: подтвердить удаление тега, назначенного изделию, модулю и модели."""
+        """Сценарий: подтвердить удаление тега, назначенного изделию, компоненту и модели."""
         self.assertEqual(len(services.tag_usage(self.metal.pk)), 3)
 
         services.delete_tag(self.metal.pk)

@@ -5,13 +5,13 @@
   <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
   {% else %}
   <p>В разделе «{{ title }}» пока нет ресурсов.</p>
-  <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}{% if chosen_type == "products" %}Создать изделие{% elif chosen_type == "modules" %}Создать модуль{% else %}Импортировать STL{% endif %}</button>
+  <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}{% if chosen_type == "products" %}Создать изделие{% elif chosen_type == "components" %}Создать компонент{% else %}Импортировать STL{% endif %}</button>
   {% endif %}
 </div>
 {% endif %}
 <div class="grid">
   {% for resource in resources %}
-  {# Изделие и модуль показывают превью своей модели, у модуля — детали. #}
+  {# Изделие и компонент показывают превью своей модели, у компонента — детали. #}
   {% with shown=resource.preview_model %}
   <a class="card" href="{{ resource.get_absolute_url }}">
     <div class="art">

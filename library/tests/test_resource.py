@@ -5,7 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from library import services
-from library.models import Module, Product, StlModel
+from library.models import Component, Product, StlModel
 from library.services import LibraryError, ModelSource
 
 from .test_import import EMPTY_STL, PNG, MediaCase, box_stl, file_source, problem_stl, stored
@@ -177,32 +177,32 @@ class ProductModelTests(CardCase):
 
 class ReplaceSTLTests(CardCase):
     def linked(self):
-        """Модель, на которую ссылаются изделие из двух коллекций и модуль."""
+        """Модель, на которую ссылаются изделие из двух коллекций и компонент."""
         model = self.import_model(name="Общая")
         product = self.product(model, collection_ids=[self.catacombs.pk, self.crypt.pk])
-        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
-        return model, product, module
+        component = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
+        return model, product, component
 
     def replace(self, model, stl_bytes=NEW_STL, **fields):
         defaults = dict(stl_name="new.stl", preview_png=NEW_PNG)
         return services.replace_stl(model.pk, services.check_stl(stl_bytes), **{**defaults, **fields})
 
     def test_replacement_keeps_identity_links_and_refreshes_derived_data(self):
-        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и модуль."""
-        model, product, module = self.linked()
+        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и компонент."""
+        model, product, component = self.linked()
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         services.update_model(model.pk, name="Общая", description="Описание", tag_ids=[tag.pk])
         old_files = self.stored_files()
         self.assertEqual(
-            services.model_usage(model.pk).dependencies, ["Изделие «Плита»", "Модуль «Люк»"]
+            services.model_usage(model.pk).dependencies, ["Изделие «Плита»", "Компонент «Люк»"]
         )
 
         self.replace(model)
 
         model.refresh_from_db()
         product.refresh_from_db()
-        module.refresh_from_db()
-        self.assertEqual((product.model, module.model), (model, model))
+        component.refresh_from_db()
+        self.assertEqual((product.model, component.model), (model, model))
         self.assertEqual(stored(model), NEW_STL)
         with model.preview.open("rb") as file:
             self.assertEqual(file.read(), NEW_PNG)
@@ -213,7 +213,7 @@ class ReplaceSTLTests(CardCase):
         self.assertEqual(set(product.collections.all()), {self.catacombs, self.crypt})
         self.assertEqual(len(self.stored_files()), 2)
         self.assertFalse(set(self.stored_files()) & set(old_files))
-        self.assertEqual((StlModel.objects.count(), Product.objects.count(), Module.objects.count()), (1, 1, 1))
+        self.assertEqual((StlModel.objects.count(), Product.objects.count(), Component.objects.count()), (1, 1, 1))
 
     def test_unreadable_and_empty_files_leave_the_model_untouched(self):
         """Сценарий: заменить STL нечитаемым файлом или файлом без геометрии."""
@@ -246,28 +246,28 @@ class ReplaceSTLTests(CardCase):
 
 class DeleteTests(CardCase):
     def test_referenced_model_cannot_be_deleted(self):
-        """Сценарий: удалить модель, на которую ссылаются изделие и модуль."""
+        """Сценарий: удалить модель, на которую ссылаются изделие и компонент."""
         model = self.import_model(name="Общая")
         product = self.product(model)
-        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        component = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         before = self.snapshot(model)
 
         with self.assertRaises(LibraryError) as blocked:
             services.delete_model(model.pk)
 
-        self.assertEqual(blocked.exception.dependencies, ["Изделие «Плита»", "Модуль «Люк»"])
+        self.assertEqual(blocked.exception.dependencies, ["Изделие «Плита»", "Компонент «Люк»"])
         self.assertEqual(self.snapshot(model), before)
         self.assertEqual(Product.objects.get().model, model)
-        self.assertEqual(Module.objects.get().model, model)
-        return model, product, module
+        self.assertEqual(Component.objects.get().model, model)
+        return model, product, component
 
-    def test_model_is_deleted_after_its_product_and_module(self):
-        """Сценарий: удалить изделие и модуль, затем ту же модель."""
-        model, product, module = self.test_referenced_model_cannot_be_deleted()
+    def test_model_is_deleted_after_its_product_and_component(self):
+        """Сценарий: удалить изделие и компонент, затем ту же модель."""
+        model, product, component = self.test_referenced_model_cannot_be_deleted()
         other = self.import_model(NEW_STL, name="Другая")
 
         services.delete_product(product.pk)
-        services.delete_module(module.pk)
+        services.delete_component(component.pk)
         self.assertTrue(StlModel.objects.filter(pk=model.pk).exists())
         self.assertFalse(services.model_usage(model.pk))
         self.assertEqual(len(self.stored_files()), 4)
@@ -293,7 +293,7 @@ class DeleteTests(CardCase):
         for delete, entity in (
             (services.delete_model, StlModel),
             (services.delete_product, Product),
-            (services.delete_module, Module),
+            (services.delete_component, Component),
         ):
             with self.assertRaises(entity.DoesNotExist):
                 delete(999)
@@ -458,9 +458,9 @@ class ModelCardTests(CardCase):
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         model = self.import_model(name="Пол", stl_name="floor.stl")
         product = self.product(model, name="Кладка")
-        part_of = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        part_of = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         other = self.import_model(NEW_STL, name="Деталь")
-        cutter_of = services.create_module(
+        cutter_of = services.create_component(
             source=ModelSource(model_id=other.pk), cutter_source=ModelSource(model_id=model.pk), name="Рамка"
         )
 
@@ -469,8 +469,8 @@ class ModelCardTests(CardCase):
         self.assertContains(card, 'id="resource-stl"')
         self.assertContains(card, reverse("library:model_download", args=[model.pk]))
         self.assertContains(card, f'<dt>Изделия</dt>\n          <dd><a class="link" href="{product.get_absolute_url()}">Кладка</a></dd>')
-        self.assertContains(card, f'<dt>Модули, деталь</dt>\n          <dd><a class="link" href="{part_of.get_absolute_url()}">Люк</a></dd>')
-        self.assertContains(card, f'<dt>Модули, вырез</dt>\n          <dd><a class="link" href="{cutter_of.get_absolute_url()}">Рамка</a></dd>')
+        self.assertContains(card, f'<dt>Компоненты, деталь</dt>\n          <dd><a class="link" href="{part_of.get_absolute_url()}">Люк</a></dd>')
+        self.assertContains(card, f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{cutter_of.get_absolute_url()}">Рамка</a></dd>')
         for text in ('id="picker-dialog"', 'id="link-dialog"', "technical_group_id"):
             self.assertNotContains(card, text)
 
@@ -485,16 +485,16 @@ class ModelCardTests(CardCase):
         self.assertContains(self.post(model, "update", name=" "), "Укажите название")
 
     def test_replacement_names_dependents_before_saving_and_refreshes_their_cards(self):
-        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и модуль."""
+        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и компонент."""
         model = self.import_model(name="Общая")
         product = self.product(model, name="Кладка", collection_ids=[self.catacombs.pk, self.crypt.pk])
-        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        component = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         old_viewer_url = model.viewer_url
 
         check = self.replace_check(model, NEW_STL)
         self.assertContains(check, "30 × 20 × 4 мм")
         self.assertContains(check, "Изделие «Кладка»")
-        self.assertContains(check, "Модуль «Люк»")
+        self.assertContains(check, "Компонент «Люк»")
         self.assertContains(check, 'id="resource-file-facts" hx-swap-oob="innerHTML"')
         self.assertEqual(stored(StlModel.objects.get()), box_stl())
 
@@ -506,7 +506,7 @@ class ModelCardTests(CardCase):
         model.refresh_from_db()
         self.assertEqual(stored(model), NEW_STL)
         self.assertNotEqual(model.viewer_url, old_viewer_url)
-        for resource in (Product.objects.get(pk=product.pk), Module.objects.get(pk=module.pk)):
+        for resource in (Product.objects.get(pk=product.pk), Component.objects.get(pk=component.pk)):
             card = self.card(resource)
             self.assertContains(card, "30 × 20 × 4 мм")
             self.assertContains(card, model.viewer_url)
@@ -559,27 +559,27 @@ class ModelCardTests(CardCase):
         self.assertEqual(self.snapshot(model), before)
 
     def test_referenced_model_shows_dependencies_instead_of_delete(self):
-        """Сценарий: удалить модель, на которую ссылаются изделие и модуль."""
+        """Сценарий: удалить модель, на которую ссылаются изделие и компонент."""
         model = self.import_model(name="Общая")
         self.product(model, name="Кладка")
-        services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         before = self.snapshot(model)
 
         for response in (self.card(model, mode="delete"), self.post(model, "delete")):
             self.assertContains(response, 'aria-labelledby="delete-title" data-open>')
             self.assertContains(response, "<li>Изделие «Кладка»</li>")
-            self.assertContains(response, "<li>Модуль «Люк»</li>")
+            self.assertContains(response, "<li>Компонент «Люк»</li>")
             self.assertNotContains(response, 'name="action" value="delete"')
         self.assertEqual(self.snapshot(model), before)
-        self.assertEqual((Product.objects.get().model, Module.objects.get().model), (model, model))
+        self.assertEqual((Product.objects.get().model, Component.objects.get().model), (model, model))
 
     def test_free_model_is_deleted_with_its_files_after_confirmation(self):
-        """Сценарий: удалить изделие и модуль, затем удалить ту же модель."""
+        """Сценарий: удалить изделие и компонент, затем удалить ту же модель."""
         model = self.import_model(name="Общая")
         product = self.product(model)
-        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        component = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         self.post(product, "delete")
-        self.post(module, "delete")
+        self.post(component, "delete")
 
         card = self.card(model)
         self.assertNotContains(card, "Где используется")

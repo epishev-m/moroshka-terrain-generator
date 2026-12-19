@@ -118,8 +118,5 @@ export function createGizmo(container, { onPick, onDrag }) {
       }
       root.hidden = false;
     },
-    hide() {
-      root.hidden = true;
-    },
   };
 }

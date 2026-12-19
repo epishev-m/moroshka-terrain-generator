@@ -100,10 +100,10 @@ const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)]
 const main=$('main'), menu=$('#menu'), modal=$('dialog')
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const copy=structuredClone, id=()=>Math.random().toString(36).slice(2)
-const titles={start:'Старт',base:'Модель',part:'Модуль',end:'Результат',model:'Выбор модели',module:'Выбор модуля',cut:'Выбор выреза',number:'Число',vector:'Вектор XYZ',seed:'Seed'}
-const sources=['model','module','cut','number','vector','seed']
-const assets={model:['Заводской пол','Бетонные плиты','Основа 1×1'],module:['Решётка','Люк','Панель'],cut:['Прямоугольный','Квадратный']}
-const fields={model:'Модель',module:'Модуль',cut:'Вырез',pos:'Положение, мм',rot:'Поворот, °',scale:'Масштаб, %'}
+const titles={start:'Старт',base:'Модель',part:'Компонент',end:'Результат',model:'Выбор модели',component:'Выбор компонента',cut:'Выбор выреза',number:'Число',vector:'Вектор XYZ',seed:'Seed'}
+const sources=['model','component','cut','number','vector','seed']
+const assets={model:['Заводской пол','Бетонные плиты','Основа 1×1'],component:['Решётка','Люк','Панель'],cut:['Прямоугольный','Квадратный']}
+const fields={model:'Модель',component:'Компонент',cut:'Вырез',pos:'Положение, мм',rot:'Поворот, °',scale:'Масштаб, %'}
 const groups={bind:'Привязка',pos:'Положение',rot:'Поворот',scale:'Масштаб и отражение'}
 const axes=['X','Y','Z'],zero=[0,0,0]
 let flow,drag,selected,undo=[],redo=[],timer,running=false
@@ -114,7 +114,7 @@ function example(){
  const a=node('start',0,120), b=node('base',230,120,{model:assets.model[0],links:{in:a.id}})
  const nodes=[a,b]
  for(let i=0;i<2;i++){
-  const m=node('part',550,i*460,{module:assets.module[i],links:{in:b.id}})
+  const m=node('part',550,i*460,{component:assets.component[i],links:{in:b.id}})
   nodes.push(m,node('end',865,i*460,{name:'Пол 0'+(i+1),links:{in:m.id}}))
  }
  return {name:'Промышленный пол',nodes}
@@ -129,7 +129,7 @@ function save(){
 }
 function home(){
  flow=null
- main.innerHTML='<header>TerrainFlow　 /　 Редактор</header><section><h1>Редактор</h1><p class="hint">Инструменты для работы с моделями</p><div class="grid"><button class="card" onclick="list()"><span class="art"><svg viewBox="0 0 300 160"><path d="M75 80 C155 80 125 40 210 40 M75 80 C155 80 125 120 210 120"/><g fill="#205844"><rect x="36" y="58" width="72" height="44" rx="9"/><rect x="188" y="18" width="72" height="44" rx="9"/><rect x="188" y="98" width="72" height="44" rx="9"/></g><g fill="#b9eda5"><circle cx="94" cy="80" r="5"/><circle cx="201" cy="40" r="5"/><circle cx="201" cy="120" r="5"/></g></svg></span><span class="info"><b>Генерация　→</b>Соберите модель из основы и модулей на графе.</span></button></div></section>'
+ main.innerHTML='<header>TerrainFlow　 /　 Редактор</header><section><h1>Редактор</h1><p class="hint">Инструменты для работы с моделями</p><div class="grid"><button class="card" onclick="list()"><span class="art"><svg viewBox="0 0 300 160"><path d="M75 80 C155 80 125 40 210 40 M75 80 C155 80 125 120 210 120"/><g fill="#205844"><rect x="36" y="58" width="72" height="44" rx="9"/><rect x="188" y="18" width="72" height="44" rx="9"/><rect x="188" y="98" width="72" height="44" rx="9"/></g><g fill="#b9eda5"><circle cx="94" cy="80" r="5"/><circle cx="201" cy="40" r="5"/><circle cx="201" cy="120" r="5"/></g></svg></span><span class="info"><b>Генерация　→</b>Соберите модель из основы и компонентов на графе.</span></button></div></section>'
 }
 function list(){
  flow=null
@@ -191,18 +191,18 @@ function picture(items,yaw=-34,pitch=37,zoom=1,pick=false,cutter=false){
     box([(x+.5)*w-25,(y+.5)*w-25,.18],[w-.45,w-.45,.36],(x+y)%2?[169,185,176]:[178,194,184])
    }
   }
-  if(n.module){
+  if(n.component){
    const f=n.face||0
    layer+=1
    function place(v){
     const local=rotate(v.map((a,i)=>(a-(n.origin?.[i]||0))*n.scale[i]/100),n.rot)
     return add(anchors[f],rotate(add(n.pos,local),normals[f]))
    }
-   const hatch=n.module==='Люк',w=hatch?17:24,h=hatch?17:13
+   const hatch=n.component==='Люк',w=hatch?17:24,h=hatch?17:13
    box([0,0,1],[w,h,2],dark,place)
    layer++;box([0,0,2.1],[w-1,h-1,1],metal,place)
    layer++;box([0,0,2.8],[w-4,h-4,.6],dark,place);layer++
-   if(n.module==='Решётка'){
+   if(n.component==='Решётка'){
     for(let i=-8;i<=8;i+=2)box([i,0,3.55],[1,h-3,1],steel,place)
    }else{
     box([0,0,3.4],[w-5,h-5,.7],steel,place)
@@ -226,7 +226,7 @@ function value(n,k,f=flow){
 function resolved(n,f){
  let r={...n}
  for(let k of Object.keys(fields))r[k]=value(n,k,f)
- if(r.cut==='Связанный')r.cut=assets.cut[assets.module.indexOf(r.module)]
+ if(r.cut==='Связанный')r.cut=assets.cut[assets.component.indexOf(r.component)]
  if(r.cut==='Без выреза')r.cut=null
  return r
 }
@@ -282,7 +282,7 @@ function vector(n,k){
 function content(n){
  const t=n.type
  if(t==='base')return field(n,'model')
- if(t==='part')return field(n,'module')+field(n,'cut')+
+ if(t==='part')return field(n,'component')+field(n,'cut')+
  '<button style="width:100%" data-act="place">Разместить в 3D</button>'+
  Object.keys(groups).filter(k=>!n.hidden.includes(k)).map(k=>`<details data-group="${k}" ${n.open.includes(k)?'open':''}><summary>${groups[k]}</summary>${k==='bind'?`<button data-act="place">${faces[n.face]||'Выбрать поверхность'}</button>`:vector(n,k)+(k==='scale'?'<small>Отрицательный масштаб отражает по оси</small>':'')}</details>`).join('')
  if(t==='end')return ['name','group','collection','tags'].map((k,i)=>`<label class="field">${['Название','Группа','Коллекции','Теги'][i]}<input data-set="${k}" value="${esc(n[k]??(i===1?'Пол':''))}"></label>`).join('')+`<label><input type="checkbox" data-set="template" ${n.template?'checked':''}> Шаблон</label><p></p><button class="primary" data-act="publish" ${n.status==='Выполнено'&&n.name.trim()&&!n.saved?'':'disabled'}>${n.saved?'Сохранено в макете':'Сохранить в каталог'}</button>`
@@ -293,7 +293,7 @@ function content(n){
 }
 function card(n){
  const t=n.type,src=sources.includes(t),start=t==='start'
- const art=!start&&(!src||assets[t])&&chain(n).some(m=>m.model||m.module||m.type==='cut'&&m.cut)
+ const art=!start&&(!src||assets[t])&&chain(n).some(m=>m.model||m.component||m.type==='cut'&&m.cut)
  return `<article id="n${n.id}" data-id="${n.id}" class="node ${t} ${selected===n.id?'selected':''}" style="left:${n.x}px;top:${n.y}px">
  ${!src&&!start?port('in',t==='base'?'start':'mesh',false,n.links.in):''}
  ${t==='end'?'':port('out',src?t:start?'start':'mesh',true)}
@@ -466,7 +466,7 @@ function more(n,e){
  if(n.type==='start')opts.push(['Переименовать',()=>{let name=prompt('Имя старта',n.name)?.trim();if(name){snapshot();n.name=name;paint()}}])
  if(['base','part'].includes(n.type))opts.push(['▶ Запустить ветку',()=>run(n,true)])
  opts.push([n.type==='start'?'Дублировать цепочку':'Дублировать',()=>duplicate(n)])
- if(n.type==='part')for(let [k,label] of Object.entries({module:'Модуль',cut:'Вырез',...groups})){
+ if(n.type==='part')for(let [k,label] of Object.entries({component:'Компонент',cut:'Вырез',...groups})){
   opts.push([(n.hidden.includes(k)?'○ ':'✓ ')+label,()=>{
    snapshot();n.hidden=n.hidden.includes(k)?n.hidden.filter(v=>v!==k):[...n.hidden,k];paint()
   }])
@@ -493,7 +493,7 @@ function run(n,branch=false){
    const missing=Object.values(m.links).some(key=>get(key,f)?.status!=='Выполнено')
    m.status=missing?'Ошибка входа':
     ['base','part','end'].includes(m.type)&&!m.links.in?'Подключите вход':
-    assets[m.type]&&!m[m.type]||m.type==='base'&&!value(m,'model',f)||m.type==='part'&&!value(m,'module',f)?'Выберите ресурс':'Выполнено'
+    assets[m.type]&&!m[m.type]||m.type==='base'&&!value(m,'model',f)||m.type==='part'&&!value(m,'component',f)?'Выберите ресурс':'Выполнено'
   }
   save()
   if(flow===f){paint();toast('Имитация расчёта завершена')}
@@ -548,7 +548,7 @@ function choose(n,k){
    if(!v.toLowerCase().includes(q)||t===1&&template||t===2&&!template)continue
    const b=document.createElement('button');b.className='card'
    let a=node(k,0,0,{[k]:v})
-   b.innerHTML=`<span class="art">${assets[k].includes(v)?picture([a],-34,37,k==='model'?1:1.9):''}</span><span class="info"><b>${v}</b><small>${template?'Шаблон':v==='Связанный'?assets.cut[assets.module.indexOf(value(n,'module'))]||'Нет связи':fields[k]}</small></span>`
+   b.innerHTML=`<span class="art">${assets[k].includes(v)?picture([a],-34,37,k==='model'?1:1.9):''}</span><span class="info"><b>${v}</b><small>${template?'Шаблон':v==='Связанный'?assets.cut[assets.component.indexOf(value(n,'component'))]||'Нет связи':fields[k]}</small></span>`
    b.onclick=()=>{snapshot();n[k]=v;modal.close();changed(n);reveal(n)}
    grid.append(b)
   }
@@ -559,7 +559,7 @@ function choose(n,k){
 
 function viewer(n,place){
  let yaw=-34,pitch=37,z=1,before=false,pan
- const draft=resolved(n,flow),prior=chain(get(n.links.in)),controls=place&&draft.module
+ const draft=resolved(n,flow),prior=chain(get(n.links.in)),controls=place&&draft.component
  draft.origin??=[...zero]
  modal.oninput=null;modal.className=''
  const inputs=(k,label)=>`<div class="row wrap"><span style="width:145px">${label}</span>${axes.map((a,i)=>`<label>${a} <input style="width:82px" data-axis="${k+i}" type="number" step="any" value="${draft[k][i]}" ${n.links[k]||n.links[k+i]?'disabled':''}></label>`).join('')}</div>`
@@ -601,7 +601,7 @@ function viewer(n,place){
    for(let k of ['pos','rot','origin'])if(!n.links[k])n[k]=draft[k].map((v,i)=>n.links[k+i]?n[k][i]:v)
    n.face=draft.face;modal.close();changed(n)
   }
- }else if(place)toast('Сначала выберите модуль')
+ }else if(place)toast('Сначала выберите компонент')
  draw();modal.showModal()
 }
 home()

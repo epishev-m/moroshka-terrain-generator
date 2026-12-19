@@ -2,9 +2,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from library import services
-from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup
 
-from .test_models import make_model, make_module, make_product
+from .test_models import make_model, make_component, make_product
 
 HTMX = {"HX-Request": "true"}
 
@@ -162,7 +162,7 @@ class TagAdminTests(AdminCase):
         """Сценарии: начать удаление тега и отменить, затем подтвердить."""
         group = services.create_technical_group("Стандарт")
         other = services.create_tag("Дерево", self.material.pk)
-        resources = (make_product("Бронеплита", group), make_module("Ревизионный люк"), make_model("Заготовка"))
+        resources = (make_product("Бронеплита", group), make_component("Ревизионный люк"), make_model("Заготовка"))
         for resource in resources:
             resource.tags.set([self.metal, other])
 
@@ -173,14 +173,14 @@ class TagAdminTests(AdminCase):
             self.assertIn(self.metal, resource.tags.all())
 
         usage = self.get("view_tag", self.metal.pk)
-        for text in ("Изделие «Бронеплита»", "Модуль «Ревизионный люк»", "Модель «Заготовка»"):
+        for text in ("Изделие «Бронеплита»", "Компонент «Ревизионный люк»", "Модель «Заготовка»"):
             self.assertContains(usage, text)
 
         self.post("delete_tag", self.metal.pk)
         self.assertFalse(Tag.objects.filter(pk=self.metal.pk).exists())
         for resource in resources:
             self.assertEqual(list(resource.tags.all()), [other])
-        self.assertEqual((Product.objects.count(), Module.objects.count()), (1, 1))
+        self.assertEqual((Product.objects.count(), Component.objects.count()), (1, 1))
         self.assertEqual(StlModel.objects.count(), 3)
 
     def test_move_blocked_by_same_name_offers_rename(self):

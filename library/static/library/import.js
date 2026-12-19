@@ -13,7 +13,7 @@ const container = document.getElementById("import-viewer");
 const viewer = createViewer(container);
 
 // Ссылка на модель задаётся файлом или номером модели из каталога. У изделия и
-// модели одна ссылка, у модуля две: деталь и вырез. У каждой своё превью.
+// модели одна ссылка, у компонента две: деталь и вырез. У каждой своё превью.
 function slotOf(name, file, id, preview, report) {
   const fileInput = document.getElementById(file);
   if (!fileInput) return null;
@@ -33,6 +33,9 @@ const cutter = slotOf(
   "cutter", "import-cutter", "import-cutter-model-id", "import-cutter-preview", "import-cutter-report",
 );
 const slots = { model: part, cutter };
+const ownFields = form.querySelectorAll("#import-own input, #import-own textarea");
+// У компонента свойства и кнопки стоят в окне с самого начала: очистка возвращает их, а не пустоту.
+const blankDetails = details.innerHTML;
 
 // Превью уходит на сервер обычным файлом формы: поле вне #import-details
 // переживает ответы сервера, а большое скрытое текстовое поле Django отклонит.
@@ -56,11 +59,15 @@ function ready(slot) {
 function sync() {
   syncCollections(details);
   autosize(form);
-  // Поле выреза появляется после проверки модели детали: вырез без детали не задаётся.
-  if (cutterField) cutterField.hidden = batchMode || !part.report.children.length;
+  // Набору файлов вырез не задаётся.
+  if (cutterField) cutterField.hidden = batchMode;
+  // Набор файлов называет компоненты по именам файлов: общие название и описание не отправляются.
+  for (const field of ownFields) field.disabled = batchMode;
   const save = details.querySelector("#import-save");
   if (save) {
-    const allReady = ready(part) && (!chosen(cutter) || ready(cutter));
+    // Компонент сохраняется и без основы. Выбранный файл ждёт своего превью.
+    const partReady = cutter && !chosen(part) ? true : ready(part);
+    const allReady = partReady && (!chosen(cutter) || ready(cutter));
     save.disabled = !allReady;
     details.querySelector("#import-save-hint").hidden = allReady;
   }
@@ -85,7 +92,8 @@ function refreshViewer() {
       button.classList.toggle("on", button.dataset.model === tab);
     }
   }
-  const geometry = tab === "cutter" ? cutter.geometry : part.geometry;
+  // Пока основы нет, в окне просмотра выбранный вырез.
+  const geometry = tab === "cutter" || !part.geometry ? cutter?.geometry : part.geometry;
   if (geometry) viewer.show(geometry);
   else viewer.clear();
 }
@@ -107,9 +115,10 @@ tabs?.addEventListener("click", (event) => {
 });
 
 function showStage() {
-  // В окне импорта окна просмотра нет, пока модель не выбрана. Показать его
+  // У изделия и модели окна просмотра нет, пока модель не выбрана. Показать его
   // нужно до модели: в скрытом окне кадр считается по нулевому размеру.
-  container.closest(".stage").hidden = !chosen(part);
+  // У компонента оно видно всегда.
+  container.closest(".stage").hidden = !cutter && !chosen(part);
 }
 
 function clearSlot(slot) {
@@ -158,7 +167,7 @@ form.addEventListener("click", (event) => {
 });
 
 // Этот обработчик должен сработать раньше запроса HTMX на проверку файла,
-// чтобы к новому файлу не приложилось превью прежнего. Модуль выполняется
+// чтобы к новому файлу не приложилось превью прежнего. Компонент выполняется
 // до DOMContentLoaded, а HTMX вешает свои обработчики после него.
 async function fileChosen(slot) {
   const current = ++slot.generation;
@@ -208,9 +217,19 @@ part.fileInput.addEventListener("change", () => {
 
 cutter?.fileInput.addEventListener("change", () => fileChosen(cutter));
 
-// Вырез необязателен: выбранный вырез можно убрать и создать модуль без него.
+// Вырез необязателен: выбранный вырез можно убрать и создать компонент без него.
 cutter?.report.addEventListener("click", (event) => {
   if (event.target.closest("[data-remove-cutter]")) clearSlot(cutter);
+});
+
+// Очистка основы оставляет выбранный вырез и название с описанием компонента.
+part.report.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-remove-model]")) return;
+  clearSlot(part);
+  showStage();
+  status.textContent = "";
+  details.innerHTML = blankDetails;
+  sync();
 });
 
 // Общая очистка возвращает окно к началу: ни моделей, ни введённых данных.
@@ -222,7 +241,8 @@ form.addEventListener("click", (event) => {
   clearSlot(part);
   showStage();
   status.textContent = "";
-  details.replaceChildren();
+  details.innerHTML = blankDetails;
+  for (const field of ownFields) field.value = "";
   sync();
 });
 
@@ -317,11 +337,10 @@ async function prepareBatch(files, current) {
 // В режиме нескольких файлов HTMX не должен отправлять форму: ни на проверку, ни на сохранение.
 form.addEventListener("htmx:beforeRequest", (event) => {
   if (batchMode) event.preventDefault();
-  // Вырез выбран раньше модели детали: проверять пока нечего, он уйдёт вместе с ней.
-  const fromCutter = cutter && (event.target === cutter.fileInput || event.target === cutter.idInput);
-  if (fromCutter && !chosen(part)) event.preventDefault();
 });
 
+// У компонента кнопка «Сохранить» есть с самого начала.
+sync();
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);
 

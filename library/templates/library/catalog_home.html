@@ -16,10 +16,10 @@
       <ul class="stats"><li>Моделей: {{ summary.models }}</li></ul>
       <span>Открыть →</span>
     </a>
-    <a class="module" href="{% url 'library:catalog' %}?type=modules">
+    <a class="module" href="{% url 'library:catalog' %}?type=components">
       <svg viewBox="0 0 48 48"><path d="M5 5H21V21H5Z M27 5H43V21H27Z M5 27H21V43H5Z M27 35H43 M35 27V43"/></svg>
-      <h2>Модули</h2>
-      <ul class="stats"><li>Модулей: {{ summary.modules }}</li></ul>
+      <h2>Компоненты</h2>
+      <ul class="stats"><li>Компонентов: {{ summary.components }}</li></ul>
       <span>Открыть →</span>
     </a>
   </div>

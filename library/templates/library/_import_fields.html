@@ -1,0 +1,9 @@
+{# Свойства ресурса и кнопки окна импорта. У компонента они видны сразу, у изделия и модели — после выбора модели. #}
+{% include "library/_resource_fields.html" %}
+
+<div class="actions">
+  <button id="import-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}{% if part.duplicates or cutter.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>
+  <button type="button" class="with-icon" data-import-reset title="Убрать выбранные модели и введённые данные">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
+  <small id="import-save-hint">Кнопка станет доступна, когда будет готово превью.</small>
+  <small class="htmx-indicator" role="status">Сохраняем…</small>
+</div>

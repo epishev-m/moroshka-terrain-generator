@@ -55,6 +55,8 @@ function buildScene(geometry, camera) {
     flatShading: true,
     side: THREE.DoubleSide,
   });
+  // Без модели сцена та же, только пустая.
+  if (!geometry) return scene;
   const mesh = new THREE.Mesh(geometry, material);
   // Сдвигаем объект сцены, координаты вершин остаются исходными.
   mesh.position.copy(geometry.boundingBox.getCenter(new THREE.Vector3())).negate();
@@ -63,7 +65,7 @@ function buildScene(geometry, camera) {
 }
 
 function fitDistance(geometry, aspect) {
-  const radius = geometry.boundingSphere.radius || 1;
+  const radius = geometry?.boundingSphere.radius || 1;
   const vertical = THREE.MathUtils.degToRad(FOV);
   const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
   return (radius / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.05;
@@ -89,8 +91,9 @@ export function createViewer(container) {
   // OrbitControls запоминает вертикаль камеры при создании и вращает вокруг неё.
   camera.up.copy(UP);
   const controls = new OrbitControls(camera, renderer.domElement);
-  let scene = null;
+  let scene = buildScene(null, camera);
   let geometry = null;
+  frame(camera, null, 1);
 
   function orbitAngles() {
     const offset = camera.position.clone().sub(controls.target);
@@ -208,15 +211,10 @@ export function createViewer(container) {
   });
 
   function render() {
-    fitButton.hidden = !scene;
-    fullscreenButton.hidden = !scene || !document.fullscreenEnabled;
-    if (scene) {
-      renderer.render(scene, camera);
-      gizmo.update(camera);
-    } else {
-      renderer.clear();
-      gizmo.hide();
-    }
+    fitButton.hidden = !geometry;
+    fullscreenButton.hidden = !document.fullscreenEnabled;
+    renderer.render(scene, camera);
+    gizmo.update(camera);
   }
 
   function resize() {
@@ -232,23 +230,18 @@ export function createViewer(container) {
   controls.addEventListener("change", render);
   new ResizeObserver(resize).observe(container);
 
-  return {
-    show(nextGeometry) {
-      stopFlight();
-      geometry = nextGeometry;
-      scene = buildScene(geometry, camera);
-      frame(camera, geometry, container.clientWidth / container.clientHeight || 1);
-      controls.target.set(0, 0, 0);
-      controls.update();
-      resize();
-    },
-    clear() {
-      stopFlight();
-      scene = null;
-      geometry = null;
-      render();
-    },
-  };
+  // Без модели окно просмотра выглядит так же, как с ней: фон, куб ориентации, вращение.
+  function show(nextGeometry) {
+    stopFlight();
+    geometry = nextGeometry;
+    scene = buildScene(geometry, camera);
+    frame(camera, geometry, container.clientWidth / container.clientHeight || 1);
+    controls.target.set(0, 0, 0);
+    controls.update();
+    resize();
+  }
+
+  return { show, clear: () => show(null) };
 }
 
 export function renderPreview(geometry, width = 480, height = 370) {

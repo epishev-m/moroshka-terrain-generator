@@ -20,7 +20,7 @@ class SplitResourcesMigrationTests(TransactionTestCase):
         self.enterContext(override_settings(MEDIA_ROOT=self.media))
         self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
         # Остальным тестам нужна текущая схема, что бы ни случилось в этом.
-        self.addCleanup(self.migrate, AFTER)
+        self.addCleanup(lambda: self.migrate(MigrationExecutor(connection).loader.graph.leaf_nodes()))
 
     def migrate(self, target):
         executor = MigrationExecutor(connection)

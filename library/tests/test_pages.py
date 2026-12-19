@@ -4,7 +4,7 @@ from django.urls import reverse
 
 from library.models import Collection, Tag, TagGroup, TechnicalGroup
 
-from .test_models import make_model, make_module, make_product
+from .test_models import make_model, make_component, make_product
 
 
 class NavigationTests(TestCase):
@@ -32,9 +32,9 @@ class NavigationTests(TestCase):
         group = TechnicalGroup.objects.create(name="Стандарт")
         make_product("Плита", group)
         make_model("Основа")
-        make_module("Люк", cutter=make_model("Вырез люка"))
+        make_component("Люк", cutter=make_model("Вырез люка"))
         home = self.client.get(reverse("library:home"))
-        for text in ("Изделий: 1", "Моделей: 4", "Модулей: 1", "Групп: 1", "Коллекций: 0"):
+        for text in ("Изделий: 1", "Моделей: 4", "Компонентов: 1", "Групп: 1", "Коллекций: 0"):
             self.assertContains(home, text)
         for text in ("Шаблонов", "Вырезов", "Готовых моделей"):
             self.assertNotContains(home, text)
