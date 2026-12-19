@@ -1,24 +1,5 @@
 <div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
-  {% if mode == "create" and groups %}
-  <a class="back" href="{{ request.path }}">← Коллекции</a>
-  <div class="row"><h1>Новая коллекция</h1></div>
-  <form method="post" class="panel edit narrow">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="create">
-    {% include "library/_admin_error.html" %}
-    <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
-    <label>Группа
-        <select name="technical_group_id" required>
-          <option value="">Выберите группу…</option>
-          {% for group in groups %}
-          <option value="{{ group.id }}"{% if draft.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-    <label>Описание <textarea name="description" rows="3">{{ draft.description }}</textarea></label>
-    <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-  </form>
-  {% elif record %}
+  {% if record %}
   <a class="back" href="{{ request.path }}">← Коллекции</a>
   <div class="row"><h1>Коллекция: {{ record.name }}</h1>{% if mode == "view" %}<a class="button with-icon" href="?mode=delete&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="delete" %}Удалить</a>{% endif %}</div>
   <div class="side narrow">
@@ -72,9 +53,9 @@
   {% else %}
   <div class="row">
     <h1>Коллекции</h1>
-    {% if groups %}<a class="button primary icon-button" href="?mode=create" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>{% endif %}
+    {% if groups %}<button type="button" class="primary icon-button" data-dialog="create-dialog" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
   </div>
-  {% include "library/_admin_error.html" %}
+  {% if mode != "create" or not groups %}{% include "library/_admin_error.html" %}{% endif %}
   {% if not groups %}
   <p class="muted summary">Коллекция принадлежит группе. Сначала <a class="link" href="{% url 'library:admin_groups' %}" hx-boost="false">создайте группу</a>.</p>
   {% endif %}
@@ -89,5 +70,27 @@
     </a>
     {% endfor %}
   </div>
+  {% if groups %}
+  {# Форма создания — окно поверх списка. #}
+  <dialog id="create-dialog" class="window small" aria-labelledby="create-title"{% if mode == "create" %} data-open{% endif %}>
+    <div class="row"><h2 id="create-title">Новая коллекция</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form method="post" class="panel edit">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      {% if mode == "create" %}{% include "library/_admin_error.html" %}{% endif %}
+      <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
+      <label>Группа
+          <select name="technical_group_id" required>
+            <option value="">Выберите группу…</option>
+            {% for group in groups %}
+            <option value="{{ group.id }}"{% if draft.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      <label>Описание <textarea name="description" rows="3">{{ draft.description }}</textarea></label>
+      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button></div>
+    </form>
+  </dialog>
+  {% endif %}
   {% endif %}
 </div>

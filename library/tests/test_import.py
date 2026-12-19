@@ -192,15 +192,7 @@ class ImportPageTests(MediaCase):
         fields.setdefault("name", "Плита")
         return self.upload("resource_import", stl_bytes, **fields)
 
-    def test_page_opens_with_kind_from_catalog_tab(self):
-        response = self.client.get(reverse("library:resource_import"), {"kind": "element"})
-        self.assertContains(response, '<option value="element" selected>')
-        self.assertContains(response, "three.module.min.js")
-        self.assertContains(response, reverse("library:catalog") + "?type=modules")
-
-    def test_page_from_templates_tab_presets_template_flag(self):
-        page = self.client.get(reverse("library:resource_import"), {"template": "1"})
-        self.assertContains(page, 'name="preset_template" value="1"')
+    def test_import_from_templates_presets_template_flag(self):
         checked = 'name="is_template" value="1" checked'
         self.assertContains(self.upload("resource_import_check", box_stl(), preset_template="1"), checked)
         self.assertNotContains(self.upload("resource_import_check", box_stl()), checked)
@@ -306,8 +298,8 @@ class BatchImportPageTests(MediaCase):
             data["preview"] = SimpleUploadedFile("preview.png", preview)
         return self.client.post(reverse("library:resource_import_item"), data)
 
-    def test_import_page_offers_one_file_while_batch_is_switched_off(self):
-        page = self.client.get(reverse("library:resource_import"))
+    def test_import_window_offers_one_file_while_batch_is_switched_off(self):
+        page = self.client.get(reverse("library:catalog"), {"type": "models"})
         self.assertNotContains(page, "multiple")
 
     def test_common_fields_have_no_name_and_description(self):

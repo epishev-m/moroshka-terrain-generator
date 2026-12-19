@@ -38,16 +38,20 @@ class GroupAdminTests(AdminCase):
         response = self.post("create", name="  ", description="Черновик")
         self.assertContains(response, "Укажите название.")
         self.assertContains(response, ">Черновик</textarea>")
+        self.assertContains(response, 'aria-labelledby="create-title" data-open>')
         self.assertFalse(TechnicalGroup.objects.exists())
 
     def test_list_links_to_card_and_add_button_opens_form(self):
         group = services.create_technical_group("Стандарт", "50 мм")
         listing = self.get()
         self.assertContains(listing, f'<a class="module" href="?mode=view&amp;id={group.pk}">')
-        self.assertContains(listing, 'href="?mode=create"')
-        self.assertNotContains(listing, 'name="name"')
+        self.assertContains(listing, 'data-dialog="create-dialog"')
+        self.assertContains(listing, '<dialog id="create-dialog" class="window small" aria-labelledby="create-title">')
+        self.assertContains(listing, 'name="action" value="create"')
 
-        self.assertContains(self.client.get(reverse(self.url_name), {"mode": "create"}), 'name="name"')
+        opened = self.client.get(reverse(self.url_name), {"mode": "create"})
+        self.assertContains(opened, 'aria-labelledby="create-title" data-open>')
+        self.assertContains(opened, f'<a class="module" href="?mode=view&amp;id={group.pk}">')
         card = self.get("view", group.pk)
         self.assertContains(card, f"<dt>ID</dt><dd>{group.pk}</dd>")
         self.assertContains(card, f"?mode=edit&amp;id={group.pk}")

@@ -1,8 +1,8 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
 
-// Скрипт обслуживает импорт и замену STL. На странице замены нет выбора типа,
-// полей ресурса и выбора нескольких файлов.
+// Скрипт обслуживает окно импорта в каталоге и страницу замены STL. На странице
+// замены нет вида ресурса, полей ресурса и выбора нескольких файлов.
 
 const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
@@ -45,18 +45,11 @@ function sync() {
     block.hidden = !isTile;
     block.disabled = !isTile;
   }
-  if (cutterInput) {
-    // Отключённое поле не уходит на сервер: вырез прикладывают только к модулю.
-    const noCutter = kind.value !== "element";
-    cutterInput.disabled = noCutter;
-    cutterPreviewInput.disabled = noCutter;
-    cutterInput.closest("label").hidden = noCutter;
-  }
   syncCollections(details);
   const save = details.querySelector("#import-save");
   if (save) {
     // Вырез становится отдельным ресурсом, ему нужно своё превью.
-    const cutterChosen = Boolean(cutterInput && !cutterInput.disabled && cutterInput.files.length);
+    const cutterChosen = Boolean(cutterInput?.files.length);
     const ready = previewReady && (!cutterChosen || cutterPreviewReady);
     save.disabled = !ready;
     details.querySelector("#import-save-hint").hidden = ready;
@@ -75,12 +68,8 @@ const tabs = document.getElementById("viewer-tabs");
 let cutter = null;
 let tab = "element";
 
-function activeCutter() {
-  return cutterInput && !cutterInput.disabled ? cutter : null;
-}
-
 function refreshViewer() {
-  const hasCutter = Boolean(shown && activeCutter());
+  const hasCutter = Boolean(shown && cutter);
   if (!hasCutter) tab = "element";
   if (tabs) {
     tabs.hidden = !hasCutter;
@@ -206,12 +195,11 @@ async function prepareBatch(files, current) {
     const common = [...new FormData(form)].filter(([name]) => !["stl", "preview", "cutter", "cutter_preview"].includes(name));
     for (const row of rows) row.common = common;
     start.hidden = true;
-    const locked = [fileInput, kind, details.querySelector("#batch-fields")];
+    const locked = [fileInput, details.querySelector("#batch-fields")];
     for (const control of locked) control.disabled = true;
     await Promise.all(rows.map((row) => enqueue(row, false)));
     if (current !== generation) return;
     fileInput.disabled = false;
-    kind.disabled = false;
   });
 
   list.addEventListener("click", (event) => {
@@ -236,7 +224,7 @@ fileInput.addEventListener("change", async () => {
   const files = [...fileInput.files];
   batchMode = files.length > 1;
   setPreview(null);
-  // На странице импорта окна просмотра нет, пока файл не выбран. Показать его
+  // В окне импорта окна просмотра нет, пока файл не выбран. Показать его
   // нужно до модели: в скрытом окне кадр считается по нулевому размеру.
   if (!container.dataset.model) container.closest(".stage").hidden = files.length === 0;
   show(null);
@@ -261,12 +249,17 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
-kind?.addEventListener("change", () => {
-  sync();
-  refreshViewer();
-});
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);
+
+// Закрытие не сбрасывает форму: случайный Esc не должен стоить выбранного файла.
+const dialog = document.getElementById("import-dialog");
+if (dialog) {
+  document.getElementById("import-open").addEventListener("click", () => dialog.showModal());
+  document.getElementById("import-close").addEventListener("click", () => dialog.close());
+  // С якорем приходит ссылка «Импортируйте вырез» из карточки модуля.
+  if (location.hash === "#import") dialog.showModal();
+}
 
 // На странице замены до выбора файла в окне видна текущая модель ресурса.
 if (container.dataset.model) {

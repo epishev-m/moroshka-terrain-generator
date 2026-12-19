@@ -1,4 +1,6 @@
 {% extends "library/base.html" %}
+{% load static %}
+{% block head %}<script src="{% static 'library/dialog.js' %}" defer></script>{% endblock %}
 {% block body %}
 <main class="workspace">
   <section class="content">

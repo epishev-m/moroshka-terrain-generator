@@ -177,12 +177,20 @@ class CatalogPageTests(CatalogData):
         response = self.open(type="models", group=["abc", ""], tag=["-1x"], collection=["?"])
         self.assertEqual(len(response.context["resources"]), 2)
 
-    def test_import_link_follows_type(self):
-        url = reverse("library:resource_import")
-        self.assertContains(self.open(type="models"), f'href="{url}"')
-        self.assertContains(self.open(type="templates"), f'href="{url}?template=1"')
-        self.assertContains(self.open(type="modules"), f'href="{url}?kind=element"')
-        self.assertContains(self.open(type="cutters"), f'href="{url}?kind=cutter"')
+    def test_import_window_takes_kind_from_type(self):
+        kinds = {"models": "tile", "templates": "tile", "modules": "element", "cutters": "cutter"}
+        for catalog_type, kind in kinds.items():
+            with self.subTest(catalog_type):
+                page = self.open(type=catalog_type)
+                self.assertContains(page, '<dialog id="import-dialog"')
+                self.assertContains(page, f'name="kind" id="import-kind" value="{kind}"')
+                self.assertContains(page, f'hx-post="{reverse("library:resource_import")}"')
+                self.assertContains(page, "three.module.min.js")
+                self.assertNotContains(page, "<select")
+                self.assertContains(
+                    page, 'name="preset_template" value="1"', count=int(catalog_type == "templates")
+                )
+        self.assertEqual(self.client.get(reverse("library:resource_import")).status_code, 405)
 
     def test_panel_lists_filters_and_marks_selection(self):
         response = self.open(

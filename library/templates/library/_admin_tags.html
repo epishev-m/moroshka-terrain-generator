@@ -1,20 +1,9 @@
 <div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
-  {% if mode == "create_group" %}
-  <a class="back" href="{{ request.path }}">← Теги</a>
-  <div class="row"><h1>Новая группа тегов</h1></div>
-  <form method="post" class="panel edit narrow">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="create_group">
-    {% include "library/_admin_error.html" %}
-    <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
-    <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><a class="button with-icon" href="{{ request.path }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-  </form>
-  {% else %}
   <div class="row">
     <h1>Теги</h1>
-    <a class="button primary icon-button" href="?mode=create_group" title="Добавить группу" aria-label="Добавить группу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+    <button type="button" class="primary icon-button" data-dialog="create-dialog" title="Добавить группу" aria-label="Добавить группу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
-  {% include "library/_admin_error.html" %}
+  {% if mode != "create_group" %}{% include "library/_admin_error.html" %}{% endif %}
   <p class="muted summary">{% if tag_groups %}Групп тегов: {{ tag_groups|length }}{% else %}Групп тегов пока нет.{% endif %}</p>
   <div class="grid wide">
     {% for tag_group in tag_groups %}
@@ -109,5 +98,15 @@
     </article>
     {% endfor %}
   </div>
-  {% endif %}
+  {# Форма создания — окно поверх списка. Черновик может быть и от формы нового тега, поэтому сверяем режим. #}
+  <dialog id="create-dialog" class="window small" aria-labelledby="create-title"{% if mode == "create_group" %} data-open{% endif %}>
+    <div class="row"><h2 id="create-title">Новая группа тегов</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form method="post" class="panel edit">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_group">
+      {% if mode == "create_group" %}{% include "library/_admin_error.html" %}{% endif %}
+      <label>Название <input type="text" name="name" required maxlength="200" value="{% if mode == "create_group" %}{{ draft.name }}{% endif %}" autofocus></label>
+      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button></div>
+    </form>
+  </dialog>
 </div>

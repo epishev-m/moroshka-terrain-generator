@@ -1,12 +1,16 @@
 {% extends "library/base.html" %}
 {% load static %}
-{% block head %}<script type="module" src="{% static 'library/filters.js' %}"></script>{% endblock %}
+{% block head %}
+<script type="module" src="{% static 'library/filters.js' %}"></script>
+<script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
+<script type="module" src="{% static 'library/import.js' %}"></script>
+{% endblock %}
 {% block body %}
 <main class="workspace">
   <section class="content">
     <div class="row">
       <h1>{{ title }}</h1>
-      <a class="button primary icon-button" href="{{ import_url }}" title="Импорт" aria-label="Импорт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+      <button type="button" id="import-open" class="primary icon-button" title="Импорт" aria-label="Импорт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
     <form id="filters" class="filterbar" action="{{ page_url }}"
           hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
@@ -52,6 +56,46 @@
     <div id="results">
       {% include "library/_catalog_results.html" %}
     </div>
+    {# Вид ресурса задаёт открытый тип каталога. Идентификаторы полей общие со страницей замены: обе формы обслуживает import.js. #}
+    <dialog id="import-dialog" class="window" aria-labelledby="import-title">
+      <div class="row">
+        <h2 id="import-title">Импорт STL · {{ title }}</h2>
+        <button type="button" id="import-close" class="icon-button" title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <form id="import-form" class="side detail edit" method="post" enctype="multipart/form-data"
+            hx-post="{% url 'library:resource_import' %}" hx-target="#import-details" hx-encoding="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="kind" id="import-kind" value="{{ import_kind }}">
+        {% if preset_template %}<input type="hidden" name="preset_template" value="1">{% endif %}
+        <div class="panel">
+          <label>Файл STL
+            <input type="file" name="stl" id="import-stl" accept=".stl" required
+                   data-batch-url="{% url 'library:resource_import_batch' %}"
+                   data-item-url="{% url 'library:resource_import_item' %}"
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
+          </label>
+          {% if import_kind == "element" %}
+          <label>Вырез, необязательно
+            <input type="file" name="cutter" id="import-cutter" accept=".stl"
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
+            <small>Объём, который вычитают из плитки перед установкой модуля. Файл в тех же координатах, что и модуль. Вырез сохранится отдельным ресурсом и будет привязан к модулю.</small>
+          </label>
+          <input type="file" name="cutter_preview" id="import-cutter-preview" hidden>
+          {% endif %}
+          <input type="file" name="preview" id="import-preview" hidden>
+          <p class="muted htmx-indicator">Проверяем файл…</p>
+        </div>
+        <div class="panel stage" hidden>
+          <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра" hidden>
+            <button type="button" data-model="element" class="on">Модуль</button>
+            <button type="button" data-model="cutter">Вырез</button>
+          </nav>
+          <div id="import-viewer" class="viewer"></div>
+          <p class="muted" id="import-viewer-status">Модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
+        </div>
+        <div id="import-details" class="panel"></div>
+      </form>
+    </dialog>
   </section>
 </main>
 {% endblock %}

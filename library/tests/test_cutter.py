@@ -195,14 +195,11 @@ class CutterPageTests(CutterCase):
         url = reverse("library:resource_detail", args=[resource.pk])
         return self.client.post(url, {"action": action, **fields})
 
-    def test_import_page_offers_cutter_file_only_for_module(self):
-        url = reverse("library:resource_import")
-        self.assertContains(self.client.get(url, {"kind": "element"}), 'id="import-cutter" accept=".stl"\n')
-        self.assertContains(self.client.get(url), 'id="import-cutter" accept=".stl" disabled')
-        as_cutter = self.client.get(url, {"kind": "cutter"})
-        self.assertContains(as_cutter, 'id="import-cutter" accept=".stl" disabled')
-        self.assertContains(as_cutter, '<option value="cutter" selected>')
-        self.assertContains(as_cutter, "?type=cutters")
+    def test_import_window_offers_cutter_file_only_for_module(self):
+        url = reverse("library:catalog")
+        self.assertContains(self.client.get(url, {"type": "modules"}), 'id="import-cutter"')
+        for catalog_type in ("models", "templates", "cutters"):
+            self.assertNotContains(self.client.get(url, {"type": catalog_type}), 'id="import-cutter"')
 
     def test_check_shows_cutter_report_and_keeps_typed_name(self):
         checked = self.upload("resource_import_check")
@@ -271,7 +268,7 @@ class CutterPageTests(CutterCase):
         """Сценарии: привязать вырез в карточке модуля, выбрать другой, отвязать."""
         module = self.make(cutter=None)
         self.assertContains(self.card(module), "Привязать вырез")
-        self.assertContains(self.card(module, mode="set_cutter"), "?kind=cutter")
+        self.assertContains(self.card(module, mode="set_cutter"), "?type=cutters#import")
         self.assertNotContains(self.card(module), "cutter-viewer")
 
         first, second = self.make_cutter(), self.make_cutter(CUTTER, "Большой вырез")

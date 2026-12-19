@@ -98,7 +98,7 @@
           </label>
           <p class="muted">Вырез должен лежать в тех же координатах, что и модуль.{% if cutter %} Прежний вырез останется в каталоге.{% endif %}</p>
           {% else %}
-          <p class="muted">Вырезов в каталоге пока нет. <a class="link" href="{% url 'library:resource_import' %}?kind=cutter">Импортируйте вырез</a> и вернитесь к модулю.</p>
+          <p class="muted">Вырезов в каталоге пока нет. <a class="link" href="{% url 'library:catalog' %}?type=cutters#import">Импортируйте вырез</a> и вернитесь к модулю.</p>
           {% endif %}
           <div class="toolbar">{% if cutters %}<button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Привязать</button>{% endif %}<a class="button with-icon" href="{% url 'library:resource_detail' resource.pk %}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
         </form>

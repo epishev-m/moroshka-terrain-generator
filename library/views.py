@@ -67,7 +67,8 @@ def catalog(request):
         **_catalog_nav(chosen_type),
         "title": CatalogType(chosen_type).label,
         "page_url": request.path,
-        "import_url": reverse("library:resource_import") + IMPORT_QUERY.get(chosen_type, ""),
+        "import_kind": IMPORT_KIND[chosen_type],
+        "preset_template": chosen_type == CatalogType.TEMPLATES,
         "reset_url": f"{request.path}?type={chosen_type}",
         "resources": resources.select_related("technical_group").prefetch_related("tags"),
         "query": query,
@@ -97,10 +98,12 @@ def catalog(request):
     return response
 
 
-IMPORT_QUERY = {
-    CatalogType.TEMPLATES: "?template=1",
-    CatalogType.MODULES: "?kind=element",
-    CatalogType.CUTTERS: "?kind=cutter",
+# Окно импорта открывается из списка одного типа, поэтому вид ресурса в нём не выбирают.
+IMPORT_KIND = {
+    CatalogType.MODELS: Resource.Kind.TILE,
+    CatalogType.TEMPLATES: Resource.Kind.TILE,
+    CatalogType.MODULES: Resource.Kind.ELEMENT,
+    CatalogType.CUTTERS: Resource.Kind.CUTTER,
 }
 
 
@@ -183,24 +186,12 @@ def _import_from_request(request, check, file_name, name, cutter=None, cutter_na
     )
 
 
+@require_POST
 def resource_import(request):
-    """Импорт идёт через HTMX: файл остаётся в поле формы, пока сервер отвечает частями."""
-    if request.method != "POST":
-        kind = request.GET.get("kind")
-        if kind not in Resource.Kind.values:
-            kind = Resource.Kind.TILE
-        preset_template = kind == Resource.Kind.TILE and request.GET.get("template") == "1"
-        if kind == Resource.Kind.TILE:
-            chosen_type = CatalogType.TEMPLATES if preset_template else CatalogType.MODELS
-        else:
-            chosen_type = Resource(kind=kind).catalog_type
-        context = {
-            **_catalog_nav(chosen_type),
-            "kinds": Resource.Kind.choices,
-            "kind": kind,
-            "preset_template": preset_template,
-        }
-        return render(request, "library/import.html", context)
+    """Импорт идёт через HTMX: файл остаётся в поле формы, пока сервер отвечает частями.
+
+    Сама форма — окно на странице каталога.
+    """
     try:
         file_name, stl_bytes = _uploaded_stl(request)
         check = services.check_stl(stl_bytes)
