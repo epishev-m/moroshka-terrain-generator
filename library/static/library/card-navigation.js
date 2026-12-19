@@ -62,9 +62,16 @@ document.addEventListener("click", async event => {
   const destination = new URL(link.href);
   if (related) destination.searchParams.set("back", location.pathname + location.search);
   if (await flush()) location.assign(destination);
-  else if (confirm("Изменения не сохранены. Перейти без них?")) {
-    pending = null;
-    location.assign(destination);
+  else {
+    const dialog = document.getElementById("leave-dialog");
+    if (dialog.open) return;
+    dialog.returnValue = "";
+    dialog.addEventListener("close", () => {
+      if (dialog.returnValue !== "leave") return;
+      pending = null;
+      location.assign(destination);
+    }, { once: true });
+    dialog.showModal();
   }
 }, true);
 

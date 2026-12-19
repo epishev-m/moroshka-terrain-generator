@@ -36,5 +36,12 @@
   </nav>
 {% block body %}{% endblock %}
 </div>
+<dialog id="leave-dialog" class="window small confirm" aria-labelledby="leave-title">
+  <div class="row"><h2 id="leave-title">Перейти без сохранения изменений?</h2></div>
+  <form method="dialog" class="toolbar">
+    <button class="danger" value="leave">Перейти</button>
+    <button value="cancel" autofocus>Отмена</button>
+  </form>
+</dialog>
 </body>
 </html>

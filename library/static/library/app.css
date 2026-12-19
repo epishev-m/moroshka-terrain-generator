@@ -581,8 +581,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .window .row h2 { margin: 0 auto 0 0; font-size: 22px; min-width: 0; overflow-wrap: anywhere; }
 .window.small { width: min(520px, calc(100vw - 32px)); }
 .window.confirm > p { margin: 14px 0 0; }
-.window.confirm > form.toolbar { overflow: visible; padding-top: 16px; }
-.window.confirm > div.toolbar { margin-top: 16px; }
+.window.confirm[open] { overflow-y: auto; }
+.window.confirm > .toolbar { flex: none; overflow: visible; margin: 16px 0 0; padding: 16px 0 0; }
 /* Рамка в окне одна — у самого окна. Панели внутри без своих рамок, кроме просмотра. */
 .window .panel:not(.stage) { border: 0; border-radius: 0; background: none; }
 .window .side > .panel:not(.stage) { padding: 0; }

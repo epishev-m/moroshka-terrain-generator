@@ -483,7 +483,7 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
         self.assertEqual((component.name, component.description), ("Новое имя", "Текст"))
         self.assertEqual((part.name, cutter.name), ("Люк", "Люк — вырез"))
 
-        self.assertContains(self.card(component), "Модель детали и модель выреза останутся в каталоге.")
+        self.assertContains(self.card(component), "Обе модели останутся в каталоге.")
         response = self.post(component, "delete")
         self.assertRedirects(response, reverse("library:catalog") + "?type=components")
         self.assertFalse(Component.objects.exists())

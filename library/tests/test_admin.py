@@ -204,7 +204,7 @@ class CollectionAdminTests(AdminCase):
         collection = services.create_collection("Катакомбы", self.standard.pk)
         tile = make_product(collections=[collection])
 
-        self.assertContains(self.get("delete", collection.pk), "Изделий в ней: 1")
+        self.assertContains(self.get("delete", collection.pk), "Удалить коллекцию «Катакомбы»?</h2>")
         self.assertTrue(Collection.objects.exists())
 
         self.post("delete", collection.pk)

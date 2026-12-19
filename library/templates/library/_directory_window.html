@@ -75,20 +75,21 @@
 </dialog>
 {% if record %}
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
-  <div class="row"><h2 id="delete-title">Удаление</h2></div>
   {% if mode == "delete" %}{% include "library/_admin_error.html" %}{% endif %}
   {% if kind == "group" and related %}
-  <p>Удалить группу «{{ record.name }}» нельзя. Сначала удалите или перенесите связанные коллекции и изделия.</p>
+  <div class="row"><h2 id="delete-title">Нельзя удалить группу «{{ record.name }}»</h2></div>
+  <p>Перенесите или удалите связанные коллекции и изделия.</p>
   {% include "library/_admin_related.html" %}
-  <div class="toolbar"><button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Закрыть</button></div>
+  <div class="toolbar"><button type="button" data-close autofocus>Закрыть</button></div>
   {% else %}
-  <p>{% if kind == "group" %}Удалить группу «{{ record.name }}»? Связанных коллекций и изделий нет.{% else %}Удалить коллекцию «{{ record.name }}»? Изделий в ней: {{ record.product_count }}. Они останутся в библиотеке и в других коллекциях.{% endif %}</p>
+  <div class="row"><h2 id="delete-title">Удалить {% if kind == "group" %}группу{% else %}коллекцию{% endif %} «{{ record.name }}»?</h2></div>
+  {% if kind == "collection" and record.product_count %}<p>Изделия останутся в библиотеке.</p>{% endif %}
   <form method="post" class="toolbar">
     {% csrf_token %}
     <input type="hidden" name="action" value="delete">
     <input type="hidden" name="id" value="{{ record.id }}">
     <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
-    <button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
+    <button type="button" data-close autofocus>Отмена</button>
   </form>
   {% endif %}
 </dialog>

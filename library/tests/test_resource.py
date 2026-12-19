@@ -503,7 +503,7 @@ class ModelCardTests(CardCase):
         self.assertContains(card, f'<button form="unlink-component-{part_of.pk}"')
         self.assertContains(card, f'form="unlink-component-{cutter_of.pk}"')
         self.assertContains(card, 'value="unlink_component_cutter"')
-        self.assertContains(card, "Компонент останется в каталоге без выреза.")
+        self.assertContains(card, "Отвязать модель выреза «Пол» от компонента «Рамка»?</h2>")
         self.assertContains(card, f'href="{cutter_of.get_absolute_url()}" title="Открыть карточку компонента"')
         for text in ('id="picker-dialog"', 'id="link-dialog"', "technical_group_id"):
             self.assertNotContains(card, text)
