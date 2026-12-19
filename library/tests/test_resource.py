@@ -431,7 +431,7 @@ class ProductCardTests(CardCase):
         self.assertFalse(self.catacombs.products.exists() or self.crypt.products.exists())
         self.assertEqual(self.card(product).status_code, 404)
         self.assertEqual(StlModel.objects.get(), model)
-        self.assertNotContains(self.card(model), "Где используется")
+        self.assertNotContains(self.card(model), "Использование")
 
     def test_unknown_action_and_missing_product(self):
         product = self.product()
@@ -468,8 +468,15 @@ class ModelCardTests(CardCase):
         self.assertContains(card, '<h2 id="resource-title">Модель</h2>')
         self.assertContains(card, 'id="resource-stl"')
         self.assertContains(card, reverse("library:model_download", args=[model.pk]))
+        self.assertContains(card, '<h3 class="caption">Использование</h3>')
         self.assertContains(card, f'<dt>Изделия</dt>\n          <dd><a class="link" href="{product.get_absolute_url()}">Кладка</a></dd>')
-        self.assertContains(card, f'<dt>Компоненты, деталь</dt>\n          <dd><a class="link" href="{part_of.get_absolute_url()}">Люк</a></dd>')
+        self.assertContains(
+            card, "<dt>Компонент</dt>\n          <dd>Люк</dd>\n          <dt>Описание</dt>\n          <dd>—</dd>"
+        )
+        self.assertContains(card, f'<a class="button with-icon" href="{part_of.get_absolute_url()}" title="Открыть карточку компонента">')
+        self.assertNotContains(card, f'<a class="link" href="{part_of.get_absolute_url()}"')
+        self.assertContains(card, f'<button form="unlink-component-{part_of.pk}"')
+        self.assertNotContains(card, f'form="unlink-component-{cutter_of.pk}"')
         self.assertContains(card, f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{cutter_of.get_absolute_url()}">Рамка</a></dd>')
         for text in ('id="picker-dialog"', 'id="link-dialog"', "technical_group_id"):
             self.assertNotContains(card, text)
@@ -483,6 +490,31 @@ class ModelCardTests(CardCase):
         closing = self.post(model, "update", name="Пол", then="close")
         self.assertRedirects(closing, reverse("library:catalog") + "?type=models")
         self.assertContains(self.post(model, "update", name=" "), "Укажите название")
+
+    def test_usage_unlinks_only_a_component_that_uses_the_model_as_part(self):
+        model = self.import_model(name="Пол", stl_name="floor.stl")
+        part_of = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
+        other = self.import_model(NEW_STL, name="Деталь")
+        cutter_of = services.create_component(
+            source=ModelSource(model_id=other.pk), cutter_source=ModelSource(model_id=model.pk), name="Рамка"
+        )
+        files = self.stored_files()
+
+        # Чужая деталь, вырез и несуществующий компонент не трогаются.
+        for component_id in (cutter_of.pk, 999, "", "x"):
+            response = self.post(model, "unlink_component", component_id=component_id)
+            self.assertRedirects(response, model.get_absolute_url())
+        cutter_of.refresh_from_db()
+        part_of.refresh_from_db()
+        self.assertEqual((cutter_of.model, cutter_of.cutter, part_of.model), (other, model, model))
+
+        self.assertRedirects(self.post(model, "unlink_component", component_id=part_of.pk), model.get_absolute_url())
+        part_of.refresh_from_db()
+        self.assertIsNone(part_of.model)
+        card = self.card(model)
+        self.assertNotContains(card, "<dt>Компонент</dt>")
+        self.assertContains(card, "<dt>Компоненты, вырез</dt>")
+        self.assertEqual(self.stored_files(), files)
 
     def test_replacement_names_dependents_before_saving_and_refreshes_their_cards(self):
         """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и компонент."""
@@ -582,7 +614,7 @@ class ModelCardTests(CardCase):
         self.post(component, "delete")
 
         card = self.card(model)
-        self.assertNotContains(card, "Где используется")
+        self.assertNotContains(card, "Использование")
         self.assertContains(card, 'name="action" value="delete"')
         self.assertEqual(len(self.stored_files()), 2)
 

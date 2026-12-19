@@ -31,6 +31,6 @@
     {% if facts %}<a class="button with-icon" href="{{ facts.model.get_absolute_url }}" title="Открыть карточку модели">{% include "library/_icon.html" with icon="view" %}Открыть</a>{% endif %}
     {% if chosen_type != "components" %}<button type="button" class="with-icon" data-pick-open="{{ slot }}" title="Прежняя модель останется в каталоге">{% include "library/_icon.html" with icon="replace" %}Выбрать из каталога</button>{% endif %}
     {% if chosen_type != "components" %}<button type="button" class="with-icon" data-upload-slot="{{ slot }}" title="Из файла будет создана новая модель"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</button>{% endif %}
-    {% if facts and chosen_type == "components" %}<button form="resource-actions" name="action" value="remove_{{ slot }}" class="with-icon" title="{% if slot == "cutter" %}Модель выреза останется в каталоге{% else %}Модель детали останется в каталоге{% endif %}">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>{% endif %}
+    {% if facts and chosen_type == "components" %}<button type="button" class="with-icon" data-confirm="unlink-{{ slot }}-dialog" title="{% if slot == "cutter" %}Модель выреза останется в каталоге{% else %}Модель детали останется в каталоге{% endif %}">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>{% endif %}
   </div>{% endif %}
 </div>

@@ -325,7 +325,7 @@ class ImportModelPageTests(ImportPageCase):
         card = self.card(model)
         self.assertContains(card, "Каменная кладка")
         self.assertContains(card, "49,8 × 49,8 × 5 мм")
-        self.assertNotContains(card, "Где используется")
+        self.assertNotContains(card, "Использование")
         for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"', "size_"):
             self.assertNotContains(card, text)
 
@@ -429,7 +429,7 @@ class CreateProductPageTests(ImportPageCase):
 
         model_card = self.card(model)
         self.assertContains(model_card, f'<a class="link" href="{product.get_absolute_url()}">Каменная кладка</a>')
-        self.assertContains(model_card, "Где используется")
+        self.assertContains(model_card, "Использование")
         product_card = self.card(product)
         self.assertContains(product_card, f'<a class="link" href="{model.get_absolute_url()}">Каменная кладка</a>')
         self.assertContains(product_card, model.viewer_url)

@@ -532,6 +532,21 @@ def remove_component_model(component_id):
 
 
 @transaction.atomic
+def unlink_model_from_component(model_id, component_id):
+    """Снять ссылку компонента на деталь из карточки модели.
+
+    Карточка могла устареть: если компонента нет или деталь у него уже другая, ничего не меняется.
+    """
+    try:
+        component = _locked(Component, component_id)
+    except (Component.DoesNotExist, ValueError, TypeError):
+        return
+    if component.model_id == model_id:
+        component.model = None
+        component.save()
+
+
+@transaction.atomic
 def remove_component_cutter(component_id):
     """Снять ссылку компонента на вырез. Сама модель остаётся в каталоге."""
     component = _locked(Component, component_id)

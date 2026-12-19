@@ -6,7 +6,8 @@
   </div>
   {# Отвязку выреза отправляет отдельная форма: в форме свойств кнопка одна, и Enter в поле сохраняет. #}
   <form id="resource-actions" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}</form>
-  <form id="resource-form" class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{{ resource.get_absolute_url }}">
+  {% for component in usage.part_components %}<form id="unlink-component-{{ component.pk }}" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}<input type="hidden" name="action" value="unlink_component"><input type="hidden" name="component_id" value="{{ component.pk }}"></form>
+  {% endfor %}  <form id="resource-form" class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{{ resource.get_absolute_url }}">
     {% csrf_token %}
     <input type="hidden" name="action" value="update">
     <div class="panel">
@@ -37,17 +38,29 @@
       </div>
       {% if usage %}
       <div class="file divided" id="usage">
-        <h3 class="caption">Где используется</h3>
+        <h3 class="caption">Использование</h3>
       </div>
       <div>
+        {% if usage.products %}<dl class="facts aligned">
+          <dt>Изделия</dt>
+          <dd>{% for product in usage.products %}<a class="link" href="{{ product.get_absolute_url }}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
+        </dl>{% endif %}
+        {% for component in usage.part_components %}<div class="usage-item">
         <dl class="facts aligned">
-          {% if usage.products %}<dt>Изделия</dt>
-          <dd>{% for product in usage.products %}<a class="link" href="{{ product.get_absolute_url }}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
-          {% if usage.part_components %}<dt>Компоненты, деталь</dt>
-          <dd>{% for component in usage.part_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
-          {% if usage.cutter_components %}<dt>Компоненты, вырез</dt>
-          <dd>{% for component in usage.cutter_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+          <dt>Компонент</dt>
+          <dd>{{ component.name }}</dd>
+          <dt>Описание</dt>
+          <dd>{{ component.description|default:"—"|linebreaksbr }}</dd>
         </dl>
+        <div class="actions">
+          <a class="button with-icon" href="{{ component.get_absolute_url }}" title="Открыть карточку компонента">{% include "library/_icon.html" with icon="view" %}Открыть</a>
+          <button type="button" class="with-icon" data-confirm="unlink-component-{{ component.pk }}-dialog" title="Компонент останется в каталоге без детали">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+        </div>
+        </div>{% endfor %}
+        {% if usage.cutter_components %}<dl class="facts aligned">
+          <dt>Компоненты, вырез</dt>
+          <dd>{% for component in usage.cutter_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
+        </dl>{% endif %}
       </div>
       {% endif %}
       {% else %}
@@ -120,6 +133,39 @@
   </form>
   {% endif %}
 </dialog>
+{# Подтверждения отвязки. Кнопка окна отправляет ту же скрытую форму, что раньше отправляла кнопка «Отвязать». #}
+{% for component in usage.part_components %}
+<dialog id="unlink-component-{{ component.pk }}-dialog" class="window small confirm" aria-labelledby="unlink-component-{{ component.pk }}-title">
+  <div class="row"><h2 id="unlink-component-{{ component.pk }}-title">Отвязка</h2></div>
+  <p>Отвязать модель «{{ resource.name }}» от компонента «{{ component.name }}»? Компонент останется в каталоге без детали.</p>
+  <div class="toolbar">
+    <button form="unlink-component-{{ component.pk }}" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-close autofocus>Отмена</button>
+  </div>
+</dialog>
+{% endfor %}
+{% if chosen_type == "components" %}
+{% if model_facts %}
+<dialog id="unlink-model-dialog" class="window small confirm" aria-labelledby="unlink-model-title">
+  <div class="row"><h2 id="unlink-model-title">Отвязка</h2></div>
+  <p>Отвязать модель детали «{{ model_facts.model.name }}» от компонента «{{ resource.name }}»? Модель останется в каталоге.</p>
+  <div class="toolbar">
+    <button form="resource-actions" name="action" value="remove_model" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-close autofocus>Отмена</button>
+  </div>
+</dialog>
+{% endif %}
+{% if cutter_facts %}
+<dialog id="unlink-cutter-dialog" class="window small confirm" aria-labelledby="unlink-cutter-title">
+  <div class="row"><h2 id="unlink-cutter-title">Отвязка</h2></div>
+  <p>Отвязать модель выреза «{{ cutter_facts.model.name }}» от компонента «{{ resource.name }}»? Модель останется в каталоге.</p>
+  <div class="toolbar">
+    <button form="resource-actions" name="action" value="remove_cutter" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-close autofocus>Отмена</button>
+  </div>
+</dialog>
+{% endif %}
+{% endif %}
 {% if chosen_type != "models" %}
 {# Новый файл вместо текущей модели: проверка, предупреждения и дубликаты видны до сохранения. Окно открывает resource.js. #}
 <dialog id="link-dialog" class="window small" aria-labelledby="link-title">

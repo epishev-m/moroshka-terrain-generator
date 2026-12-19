@@ -419,6 +419,9 @@ def model_detail(request, pk):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
+        if action == "unlink_component":
+            services.unlink_model_from_component(model.pk, post.get("component_id"))
+            return redirect(model.get_absolute_url())
         if action not in ("update", "delete"):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:

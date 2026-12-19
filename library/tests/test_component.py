@@ -483,7 +483,7 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
             f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{first.get_absolute_url()}">Люк</a>, '
             f'<a class="link" href="{second.get_absolute_url()}">Рамка</a></dd>',
         )
-        self.assertNotContains(card, "<dt>Компоненты, деталь</dt>")
+        self.assertNotContains(card, "<dt>Компонент</dt>")
 
     def test_own_part_cannot_become_cutter_and_part_needs_a_source(self):
         """Сценарий: вырез — своя же деталь."""
@@ -515,4 +515,4 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
         self.assertEqual(set(StlModel.objects.all()), {part, cutter})
         self.assertEqual(len(self.stored_files()), 4)
         for model in (part, cutter):
-            self.assertNotContains(self.card(model), "Где используется")
+            self.assertNotContains(self.card(model), "Использование")
