@@ -31,7 +31,7 @@
       <input type="hidden" name="action" value="delete">
       <input type="hidden" name="id" value="{{ record.id }}">
       <p>Удалить коллекцию «{{ record.name }}»? Плиток в ней: {{ record.tile_count }}. Они останутся в библиотеке и в других коллекциях.</p>
-      <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
+      <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
     </form>
     {% endif %}
     <div class="panel">

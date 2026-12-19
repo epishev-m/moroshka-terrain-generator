@@ -211,7 +211,7 @@ def check_stl(stl_bytes):
 
 
 def check_cutter(stl_bytes):
-    """Проверить файл выреза, выбранный вместе с модулем. Дубликаты для него не ищем."""
+    """Проверить файл выреза, выбранный вместе с модулем. Дубликат импорту выреза не мешает."""
     try:
         return check_stl(stl_bytes)
     except LibraryError as error:
@@ -296,6 +296,8 @@ def import_resource(
     cutter_check=None,
     cutter_name="",
     cutter_preview_png=b"",
+    cutter_title="",
+    cutter_description="",
 ):
     """Создать ресурс из проверенного STL.
 
@@ -329,7 +331,12 @@ def import_resource(
                 resource.cell_shape = Resource.CellShape.RECTANGLE
                 resource.is_template = bool(is_template)
             elif with_cutter:
-                cutter = Resource(kind=Resource.Kind.CUTTER, name=_cutter_title(resource.name))
+                # Без своего названия вырез называется по модулю.
+                cutter = Resource(
+                    kind=Resource.Kind.CUTTER,
+                    name=_clean_name(cutter_title) if cutter_title.strip() else _cutter_title(resource.name),
+                    description=cutter_description.strip(),
+                )
                 _attach_stl(cutter, cutter_check, cutter_name, cutter_preview_png, saved_files)
                 cutter.save()
                 resource.cutter = cutter

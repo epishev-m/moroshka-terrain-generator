@@ -10,6 +10,9 @@ const cutterInput = document.getElementById("import-cutter");
 const previewInput = document.getElementById("import-preview");
 const cutterPreviewInput = document.getElementById("import-cutter-preview");
 const details = document.getElementById("import-details");
+const report = document.getElementById("import-report");
+const cutterReport = document.getElementById("import-cutter-report");
+const cutterField = document.getElementById("import-cutter-field");
 const status = document.getElementById("import-viewer-status");
 const container = document.getElementById("import-viewer");
 const viewer = createViewer(container);
@@ -46,6 +49,8 @@ function sync() {
     block.disabled = !isTile;
   }
   syncCollections(details);
+  // Поле выреза появляется после проверки модуля: вырез без модуля не импортируется.
+  if (cutterField) cutterField.hidden = batchMode || !report.children.length;
   const save = details.querySelector("#import-save");
   if (save) {
     // Вырез становится отдельным ресурсом, ему нужно своё превью.
@@ -97,6 +102,7 @@ tabs?.addEventListener("click", (event) => {
 
 cutterInput?.addEventListener("change", async () => {
   const file = cutterInput.files[0];
+  cutterReport.replaceChildren();
   setCutterPreview(null);
   let parsed = null;
   let blob = null;
@@ -229,6 +235,9 @@ fileInput.addEventListener("change", async () => {
   if (!container.dataset.model) container.closest(".stage").hidden = files.length === 0;
   show(null);
   status.textContent = "";
+  report?.replaceChildren();
+  cutterReport?.replaceChildren();
+  sync();
   if (batchMode) {
     prepareBatch(files, current);
     return;
@@ -255,7 +264,10 @@ document.body.addEventListener("htmx:afterSwap", sync);
 // Закрытие не сбрасывает форму: случайный Esc не должен стоить выбранного файла.
 const dialog = document.getElementById("import-dialog");
 if (dialog) {
-  document.getElementById("import-open").addEventListener("click", () => dialog.showModal());
+  // Открывают окно кнопка над списком и кнопка пустого раздела, которую присылает HTMX.
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-import-open]")) dialog.showModal();
+  });
   document.getElementById("import-close").addEventListener("click", () => dialog.close());
   // С якорем приходит ссылка «Импортируйте вырез» из карточки модуля.
   if (location.hash === "#import") dialog.showModal();

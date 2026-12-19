@@ -17,6 +17,14 @@ _WARNING_TEXTS = {
     DISCONNECTED_PARTS: "Модель состоит из несвязанных частей: {count}.",
 }
 
+# Названия проверок в порядке показа. Проверка пройдена, если её предупреждения нет.
+_CHECK_NAMES = {
+    OPEN_SURFACE: "Замкнутая поверхность",
+    SELF_INTERSECTIONS: "Без самопересечений",
+    NORMALS: "Нормали наружу",
+    DISCONNECTED_PARTS: "Цельная модель",
+}
+
 
 class GeometryError(Exception):
     """Файл нельзя принять: он не читается или в нём нет геометрии."""
@@ -52,6 +60,11 @@ class Report:
 
 def warning_text(code, count=0):
     return _WARNING_TEXTS[code].format(count=count)
+
+
+def passed_checks(warnings):
+    failed = {warning.code for warning in warnings}
+    return [name for code, name in _CHECK_NAMES.items() if code not in failed]
 
 
 def analyze(stl_bytes):

@@ -1,0 +1,2 @@
+{# Итог стоит вне #results: экранный диктор зачитывает только его, а не все карточки. #}
+<p id="results-summary" class="muted summary" role="status"{% if oob %} hx-swap-oob="true"{% endif %}>{% if resources %}Найдено {{ resources|length }}{% elif filtered %}Ничего не найдено{% else %}Раздел пуст{% endif %}</p>

@@ -1,8 +1,14 @@
-<p class="muted summary">
-  {% if resources %}Найдено {{ resources|length }}
-  {% elif filtered %}Ничего не найдено. <a class="link" href="{{ reset_url }}">Сбросить фильтры</a>
-  {% else %}В библиотеке пока нет ресурсов.{% endif %}
-</p>
+{% if not resources %}
+<div class="empty">
+  {% if filtered %}
+  <p>Под поиск и фильтры не подходит ни один ресурс.</p>
+  <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
+  {% else %}
+  <p>В разделе «{{ title }}» пока нет ресурсов.</p>
+  <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}Импортировать STL</button>
+  {% endif %}
+</div>
+{% endif %}
 <div class="grid">
   {% for resource in resources %}
   <a class="card" href="{% url 'library:resource_detail' resource.pk %}">

@@ -202,7 +202,9 @@ class ImportPageTests(MediaCase):
         response = self.upload("resource_import_check", box_stl(), file_name="Каменная кладка.stl")
         self.assertContains(response, "49,8 × 49,8 × 5 мм")
         self.assertContains(response, 'value="Каменная кладка"')
-        self.assertContains(response, "замечаний не нашла")
+        for name in ("Замкнутая поверхность", "Без самопересечений", "Нормали наружу", "Цельная модель"):
+            self.assertContains(response, f"</svg>{name}</li>")
+        self.assertContains(response, '<div id="import-report" hx-swap-oob="innerHTML">')
         self.assertNotContains(response, "size_")
         self.assertFalse(Resource.objects.exists())
 

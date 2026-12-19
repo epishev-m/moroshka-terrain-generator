@@ -58,6 +58,10 @@ class CutterServiceTests(CutterCase):
         self.assertEqual(Resource.objects.count(), 2)
         self.assertEqual(len(self.stored_files()), 4)
 
+    def test_cutter_takes_its_own_name_and_description(self):
+        module = self.make(cutter_title="  Вырез под рамку ", cutter_description=" Глубина 6 мм ")
+        self.assertEqual((module.cutter.name, module.cutter.description), ("Вырез под рамку", "Глубина 6 мм"))
+
     def test_long_module_name_still_fits_cutter_name(self):
         module = self.make(name="Р" * services.NAME_MAX_LENGTH)
         self.assertEqual(len(module.cutter.name), services.NAME_MAX_LENGTH)
@@ -208,7 +212,20 @@ class CutterPageTests(CutterCase):
 
         after_cutter = self.upload("resource_import_check", trigger="import-cutter", name="Моя рамка")
         self.assertContains(after_cutter, 'value="Моя рамка"')
+        self.assertContains(after_cutter, '<dd class="file-row">frame_element.stl <label for="import-stl"')
+        self.assertContains(after_cutter, '<dd class="file-row">frame_cutter.stl <label for="import-cutter"')
+        self.assertContains(after_cutter, 'id="import-cutter-title" maxlength="200" value="frame_cutter"')
+
+        after_module = self.upload("resource_import_check", cutter_title="Свой вырез")
+        self.assertContains(after_module, 'value="Свой вырез"')
         self.assertFalse(Resource.objects.exists())
+
+    def test_check_names_resources_with_the_same_cutter_file(self):
+        existing = self.make_cutter(stl=CUTTER, name="Прежний вырез")
+        report = self.upload("resource_import_check", trigger="import-cutter").content.decode()
+        cutter_part = report[report.index('id="import-cutter-report"'):]
+        self.assertIn("Такой файл уже есть в библиотеке.", cutter_part)
+        self.assertIn(f"Прежний вырез</a> · Вырез · ID {existing.pk}", cutter_part)
 
     def test_import_saves_module_and_its_cutter_resource(self):
         """Сценарий: импортировать модуль с вырезом через форму."""

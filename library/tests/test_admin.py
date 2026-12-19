@@ -155,7 +155,8 @@ class TagAdminTests(AdminCase):
 
     def test_duplicate_tag_is_rejected_with_input_kept(self):
         response = self.post("create_tag", self.material.pk, name="металл")
-        self.assertContains(response, "уже есть тег «металл»")
+        self.assertContains(response, "уже есть тег «металл»", count=1)
+        self.assertContains(response, 'value="металл" aria-invalid="true" autofocus')
         self.assertContains(response, 'value="металл"')
         self.assertEqual(Tag.objects.count(), 1)
 

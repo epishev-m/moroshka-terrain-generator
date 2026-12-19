@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 import trimesh
 
-from geometry import GeometryError, analyze, warning_text
+from geometry import GeometryError, analyze, passed_checks, warning_text
 
 
 def stl(mesh):
@@ -46,6 +46,12 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(data["triangle_count"], 11)
         self.assertEqual(data["warnings"], [{"code": "open_surface", "count": 3}])
         self.assertIn("3", warning_text(**data["warnings"][0]))
+
+    def test_passed_checks_leave_out_the_failed_one(self):
+        mesh = box()
+        mesh.update_faces(np.arange(len(mesh.faces)) != 0)
+        self.assertEqual(len(passed_checks(analyze(stl(box())).warnings)), 4)
+        self.assertNotIn("Замкнутая поверхность", passed_checks(analyze(stl(mesh)).warnings))
 
 
 class RejectTests(unittest.TestCase):

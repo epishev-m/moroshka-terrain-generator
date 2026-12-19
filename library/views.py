@@ -122,11 +122,16 @@ def _uploaded_cutter(request):
     return upload.name, services.check_cutter(upload.read())
 
 
+def _shown_name(request, field):
+    upload = request.FILES.get(field)
+    return upload.name if upload else ""
+
+
 def _warning_texts(check):
     return [geometry.warning_text(w.code, w.count) for w in check.report.warnings]
 
 
-def _import_details(request, check=None, error=None, name=None, cutter=None):
+def _import_details(request, check=None, error=None, name=None, cutter=None, cutter_title=None):
     """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
     post = request.POST
     if name is not None and post.get("preset_template") == "1":
@@ -137,8 +142,13 @@ def _import_details(request, check=None, error=None, name=None, cutter=None):
     if check:
         context.update(
             name=post.get("name", "") if name is None else name,
+            file_name=_shown_name(request, "stl"),
+            cutter_file_name=_shown_name(request, "cutter"),
             warnings=_warning_texts(check),
+            passed=geometry.passed_checks(check.report.warnings),
+            cutter_passed=geometry.passed_checks(cutter.report.warnings) if cutter else [],
             cutter=cutter,
+            cutter_title=post.get("cutter_title", "") if cutter_title is None else cutter_title,
             cutter_warnings=_warning_texts(cutter) if cutter else [],
             tag_groups=TagGroup.objects.prefetch_related("tags"),
             groups=TechnicalGroup.objects.prefetch_related("collections"),
@@ -156,12 +166,15 @@ def resource_import_check(request):
     except LibraryError as error:
         return _import_details(request, error=error)
     # Проверку запускает и выбор выреза. Тогда название уже могли поправить, его не трогаем.
-    name = None if request.headers.get("HX-Trigger") == "import-cutter" else PurePath(file_name).stem
+    cutter_chosen = request.headers.get("HX-Trigger") == "import-cutter"
+    name = None if cutter_chosen else PurePath(file_name).stem
     try:
-        _, cutter = _uploaded_cutter(request)
+        cutter_file, cutter = _uploaded_cutter(request)
     except LibraryError as error:
         return _import_details(request, check, error, name=name)
-    return _import_details(request, check, name=name, cutter=cutter)
+    # Название выреза берётся из имени его файла только при выборе этого файла.
+    cutter_title = PurePath(cutter_file).stem if cutter_chosen else None
+    return _import_details(request, check, name=name, cutter=cutter, cutter_title=cutter_title)
 
 
 def _import_from_request(request, check, file_name, name, cutter=None, cutter_name=""):
@@ -183,6 +196,8 @@ def _import_from_request(request, check, file_name, name, cutter=None, cutter_na
         cutter_check=cutter,
         cutter_name=cutter_name,
         cutter_preview_png=cutter_preview.read() if cutter_preview else b"",
+        cutter_title=post.get("cutter_title", ""),
+        cutter_description=post.get("cutter_description", ""),
     )
 
 
@@ -325,6 +340,8 @@ def _replace_details(request, resource, check=None, error=None):
     if check:
         context.update(
             warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+            file_name=_shown_name(request, "stl"),
+            passed=geometry.passed_checks(check.report.warnings),
             same_file=check.sha256 == resource.stl_sha256,
             duplicates=[d for d in check.duplicates if d.pk != resource.pk],
         )

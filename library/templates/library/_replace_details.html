@@ -17,5 +17,5 @@
 <div class="toolbar">
   {% if check %}<button id="import-save" class="primary with-icon">{% include "library/_icon.html" with icon="replace" %}Заменить</button>{% endif %}
   <a class="button with-icon" href="{% url 'library:resource_detail' resource.pk %}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a>
-  {% if check %}<small id="import-save-hint">Кнопка «Заменить» станет доступна, когда будет готово превью.</small>{% endif %}
+  {% if check %}<small id="import-save-hint">Кнопка «Заменить» станет доступна, когда будет готово превью.</small><small class="htmx-indicator" role="status">Заменяем…</small>{% endif %}
 </div>

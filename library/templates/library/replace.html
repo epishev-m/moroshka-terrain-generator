@@ -1,5 +1,6 @@
 {% extends "library/base.html" %}
 {% load static library_format %}
+{% block title %}Замена STL · {{ resource.name }}{% endblock %}
 {% block head %}
 <script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
 <script type="module" src="{% static 'library/import.js' %}"></script>
@@ -29,13 +30,15 @@
               hx-post="{% url 'library:resource_replace' resource.pk %}" hx-target="#import-details" hx-encoding="multipart/form-data">
           {% csrf_token %}
           <h2>Замена STL</h2>
-          <label>Новый файл STL
-            <input type="file" name="stl" id="import-stl" accept=".stl" required
-                   hx-post="{% url 'library:resource_replace_check' resource.pk %}" hx-trigger="change">
-          </label>
+          <div class="file">
+            <h3 class="caption">Новый файл</h3>
+            <input type="file" class="visually-hidden" aria-label="Новый файл" name="stl" id="import-stl" accept=".stl" required
+                   hx-post="{% url 'library:resource_replace_check' resource.pk %}" hx-trigger="change" hx-indicator="#import-checking">
+            <div class="empty file-pick-box"><p>Файл STL не выбран.</p><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Выбрать файл</label></div>
+          </div>
           <p class="muted">Название, описание{% if resource.is_tile %}, коллекции{% endif %} и теги сохранятся{% if resource.cutter %}, связь с вырезом тоже{% endif %}{% if resource.modules.all %}, связи с модулями тоже{% endif %}. Габариты, проверка и превью обновятся, прежний файл будет удалён. История версий не ведётся.</p>
           <input type="file" name="preview" id="import-preview" hidden>
-          <p class="muted htmx-indicator">Проверяем файл…</p>
+          <p class="muted htmx-indicator" id="import-checking" role="status">Проверяем файл…</p>
           <div id="import-details">{% include "library/_replace_details.html" %}</div>
         </form>
       </div>

@@ -70,7 +70,7 @@ button, input, select {
   cursor: pointer;
 }
 button:hover, select:hover { border-color: #6c9982; }
-:focus-visible { outline: 3px solid #ffbb55; }
+:focus-visible { outline: 3px solid #ffbb55; outline-offset: 2px; box-shadow: 0 0 0 2px #193c34; }
 .primary { background: #22664e; color: white; border-color: transparent; }
 
 .row, .tabs {
@@ -124,6 +124,11 @@ a.module:hover { border-color: var(--brand); }
 }
 /* Раздел ещё не открыт: плитка не ссылка. */
 article.module { opacity: .55; }
+
+/* Пустой список: причина и действие, которое её устраняет. */
+.empty { margin-top: 18px; padding: 36px 20px; border: 1px dashed var(--border); border-radius: 14px; text-align: center; }
+.empty p { margin: 0 0 14px; color: var(--muted); }
+.empty + .grid { margin: 0; }
 
 /* Рабочая область разделов */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
@@ -236,6 +241,58 @@ article.module { opacity: .55; }
 
 /* Формы справочников */
 input[type=text], textarea { cursor: text; }
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Выбор файла: само поле скрыто, окно выбора открывает только кнопка-подпись. */
+/* До выбора файла — крупная кнопка под подзаголовком. После выбора её сменяет маленькая кнопка в строке «Файл». */
+.file { margin-bottom: 12px; }
+.file .caption { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 16px; }
+.file:has(+ div:not(:empty)) .file-pick-box, .file:has(~ #import-details .facts) .file-pick-box { display: none; }
+.file-pick-box { margin: 0; }
+.file:has(+ div:not(:empty)) .caption, .file:has(~ #import-details .facts) .caption { margin-bottom: 0; }
+.file-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+/* Пояснение по наведению и по фокусу с клавиатуры. */
+.hint { position: relative; display: inline-flex; color: var(--muted); border-radius: 50%; cursor: help; }
+.hint svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hint::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 5;
+  width: min(320px, 70vw);
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+  display: none;
+}
+.hint:hover::after, .hint:focus::after { display: block; }
+.facts dt:has(+ .file-row) { align-self: center; }
+.edit label.file-button { display: inline-flex; margin: 0; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
+.edit label.file-button.small { flex: none; height: 30px; padding: 0 7px; border-radius: 7px; }
+.edit label.file-button:hover { border-color: #6c9982; }
+.edit label.file-pick { font-size: 15px; font-weight: 600; color: white; background: #22664e; border-color: transparent; border-radius: 9px; }
+input:focus-visible + .file-button { outline: 3px solid #ffbb55; outline-offset: 2px; box-shadow: 0 0 0 2px #193c34; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.checks li { display: flex; align-items: center; gap: 8px; }
+.checks .ok { flex: none; width: 20px; height: 20px; }
+.checks .ok circle { fill: var(--accent-text); }
+.checks .ok path { fill: none; stroke: var(--surface); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 textarea {
   font: inherit;
   color: inherit;
@@ -273,7 +330,6 @@ textarea {
   color: var(--text);
 }
 .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; }
-.actions.inline { display: inline-flex; margin: 0 0 0 8px; }
 .actions a { color: var(--accent-text); }
 .actions a:hover { text-decoration: underline; }
 .related { margin: 10px 0 0; padding-left: 20px; line-height: 1.6; }
@@ -281,6 +337,10 @@ textarea {
 .tags { list-style: none; margin: 0; padding: 0; }
 .tags li { padding: 7px 0; border-top: 1px solid var(--chip); }
 .tags li:first-child { border-top: 0; }
+/* Название группы тегов и её действия стоят одной строкой. */
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card-head b { margin: 0 auto 0 0; overflow-wrap: anywhere; min-width: 0; }
+.card-head .actions { margin: 0; gap: 6px; }
 
 /* Импорт и карточка ресурса */
 a.button { border: 1px solid var(--border); border-radius: 9px; padding: 11px 14px; background: var(--surface); }
@@ -294,7 +354,7 @@ a.button.with-icon.small { height: 30px; padding: 0 9px; gap: 6px; border-radius
 .tags li > * { vertical-align: middle; }
 .actions a.button:hover { text-decoration: none; }
 .with-icon.small svg { width: 15px; height: 15px; stroke-width: 2.2; }
-.actions.inline { gap: 6px; vertical-align: middle; }
+.actions.inline { display: flex; gap: 6px; margin: 6px 0 0; }
 button:disabled { opacity: .5; cursor: default; }
 a.card { display: block; }
 .art img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -399,6 +459,10 @@ form.alert p { margin: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0 0 16px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
+/* Строки с полями ввода: подпись стоит в колонке названий, как у остальных строк. */
+.edit .facts dt label { display: inline; margin: 0; font: inherit; color: inherit; }
+.facts dt:has(label) { padding-top: 11px; }
+.edit .facts dd :is(input, textarea) { display: block; width: 100%; }
 .warnings {
   margin: 0 0 12px;
   padding: 12px 16px 12px 34px;
@@ -434,7 +498,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .files .failed { color: var(--alert-text); }
 
 /* Карточка ресурса: те же поверхности, что у карточек каталога */
-.back { display: inline-block; margin-bottom: 14px; font-size: 14px; color: var(--accent-text); }
+.back { display: inline-block; margin-bottom: 10px; padding: 4px 0; font-size: 14px; color: var(--accent-text); }
 .back:hover { text-decoration: underline; }
 .title { margin-right: auto; min-width: 0; }
 .title small { display: block; margin-bottom: 4px; }
@@ -467,7 +531,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .side { display: grid; gap: 18px; min-width: 0; }
 .side form.alert { margin: 0; }
 .panel.stage { padding: 0; overflow: hidden; position: sticky; top: 18px; }
-.stage .viewer { border-radius: 0; aspect-ratio: auto; height: clamp(480px, calc((100vh - 214px) * 1.5), 1140px); }
+/* Высота оставляет место заголовку страницы и подписи: просмотр целиком виден без прокрутки. */
+.stage .viewer { border-radius: 0; aspect-ratio: auto; height: clamp(360px, calc(100vh - 250px), 1140px); }
 .side.detail { margin-top: 22px; }
 .side.detail .viewer { aspect-ratio: auto; height: clamp(360px, 54vh, 600px); }
 .side .panel.stage { position: static; }
@@ -486,11 +551,39 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 }
 .window::backdrop { background: #0009; }
 .window .row h2 { margin: 0 auto 0 0; font-size: 22px; min-width: 0; overflow-wrap: anywhere; }
-.window .side.detail, .window > form.panel { margin-top: 16px; }
 .window.small { width: min(520px, calc(100vw - 32px)); }
+/* Рамка в окне одна — у самого окна. Панели внутри без своих рамок, кроме просмотра. */
+.window .panel:not(.stage) { border: 0; border-radius: 0; background: none; }
+.window .side > .panel:not(.stage) { padding: 0; }
+.window .edit label:last-child { margin-bottom: 0; }
+/* Модель, вырез и свойства ресурса — три блока окна импорта, между ними линия. */
+#import-cutter-field, .window #import-details:not(:empty) { border-top: 1px solid var(--border); padding-top: 16px; }
+#import-cutter-field { margin-top: 4px; }
+.edit label small { display: block; margin-top: 6px; }
+/* Заголовок окна с кнопкой закрытия стоит на месте, прокручивается только форма. */
+.window[open] { display: flex; flex-direction: column; overflow: hidden; }
+.window > .row { flex: none; flex-wrap: nowrap; }
+.window > form { min-height: 0; overflow-y: auto; }
+/* Область прокрутки шире формы, иначе рамка фокуса у края обрезается. */
+/* Строки по содержимому: в окне ограниченной высоты панель с overflow иначе сжимается до нуля. */
+.window > form { margin: 16px -20px -20px; padding: 0 20px 20px; grid-auto-rows: max-content; }
+.window .stage .viewer { height: clamp(220px, 38vh, 360px); }
+/* Файл выбран: окно шире, просмотр справа и остаётся на месте, пока прокручиваются поля. */
+@media (min-width: 900px) {
+  .window:has(.stage:not([hidden])) { width: min(1180px, calc(100vw - 32px)); }
+  .window > .side:has(> .stage:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; }
+  .window > .side > .panel.stage { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 0; }
+  .window > .side > .stage .viewer { height: clamp(300px, calc(100vh - 240px), 640px); }
+}
+/* HTMX прячет индикатор прозрачностью, и пустая строка занимает место. */
+.htmx-indicator { display: none; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: block; }
+/* Пока сохранение идёт, повторное нажатие не отправляет форму второй раз. */
+form.htmx-request #import-save { pointer-events: none; opacity: .6; }
 .viewer-status { margin: 8px 0 14px; font-size: 13px; }
 .viewer-status[hidden] + * { margin-top: 14px; }
 .stage p { margin: 0; padding: 12px 16px; font-size: 13px; border-top: 1px solid var(--border); }
+.stage p:empty { display: none; }
 .facts dd { overflow-wrap: anywhere; }
 
 @media (max-width: 850px) {
@@ -505,7 +598,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* Каталог: поиск и фильтры строкой над карточками */
 .filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 22px 0 16px; }
 .filterbar input[type=search] { flex: 1 1 100%; cursor: text; }
-.filterbar + #results .summary { margin-top: 0; }
+.filterbar + .summary { margin-top: 0; }
 .drop { position: relative; }
 .drop summary {
   list-style: none;
@@ -526,8 +619,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   z-index: 5;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 220px;
-  max-height: 340px;
+  width: max-content;
+  min-width: min(220px, 100vw - 32px);
+  max-width: min(360px, 100vw - 32px);
+  overflow-wrap: anywhere;
+  max-height: min(340px, 50vh);
   overflow: auto;
   padding: 10px 14px;
   background: var(--surface);
@@ -535,7 +631,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   border-radius: 12px;
   box-shadow: 0 8px 24px var(--shadow);
 }
-.drop label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; white-space: nowrap; }
+.drop label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; min-height: 40px; }
+@media (max-width: 480px) {
+  .filterbar input[type=search] { min-width: 0; font-size: 16px; }
+  .drop summary { padding-inline: 10px; }
+}
 .drop input { accent-color: #22664e; width: 17px; height: 17px; margin: 0; padding: 0; flex: none; }
 .drop small { display: block; margin: 8px 0 2px; }
 .drop.off { order: 1; opacity: .5; }
@@ -547,6 +647,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   .nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px; }
   .nav > a, .nav .soon, .nav button { width: auto; }
   .nav .brand { margin: 0; }
-  .sub { display: flex; flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
+  /* Справа стоит кнопка темы. Подпункты идут отдельной строкой под разделами. */
+  .nav { padding-right: 64px; }
+  .sub { order: 1; display: flex; flex-wrap: wrap; flex: 0 0 calc(100% + 56px); margin: 0 -56px 0 0; padding: 0; border: 0; }
   .nav .foot { display: none; }
 }

@@ -1,5 +1,6 @@
 {% extends "library/base.html" %}
 {% load static library_format %}
+{% block title %}{{ resource.name }}{% endblock %}
 {% block head %}
 <script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
 <script type="module" src="{% static 'library/resource.js' %}"></script>
@@ -26,7 +27,7 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="delete">
         <p>Удалить «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с {% if resource.is_tile %}коллекциями и {% endif %}тегами будут удалены. Корзины нет.{% if resource.cutter %} Вырез «{{ resource.cutter.name }}» останется в каталоге.{% endif %}{% if resource.modules.all %} Модули останутся без выреза: {% for module in resource.modules.all %}«{{ module.name }}»{% if not forloop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
-        <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="{% url 'library:resource_detail' resource.pk %}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
+        <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="{% url 'library:resource_detail' resource.pk %}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
       </form>
       {% endif %}
       <div class="panel">

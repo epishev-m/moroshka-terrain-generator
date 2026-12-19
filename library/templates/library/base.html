@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TerrainFlow · {{ crumb|default:"Разделы" }}</title>
+<title>TerrainFlow · {% block title %}{% firstof title crumb "Разделы" %}{% endblock %}</title>
+{# Значок вкладки — копия logo.svg с цветом внутри файла: маска и тема страницы на вкладку не действуют. #}
+<link rel="icon" type="image/svg+xml" href="{% static 'library/favicon.svg' %}">
 <link rel="stylesheet" href="{% static 'library/app.css' %}">
 <script src="{% static 'library/theme.js' %}"></script>
 <script src="{% static 'library/htmx.min.js' %}" defer></script>

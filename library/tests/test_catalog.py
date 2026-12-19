@@ -225,6 +225,7 @@ class CatalogPageTests(CatalogData):
         )
         self.assertContains(response, "Дощатый настил")
         self.assertContains(response, "hx-swap-oob")
+        self.assertContains(response, 'id="results-summary" class="muted summary" role="status" hx-swap-oob="true">Найдено 1<')
         self.assertNotContains(response, "<html")
         self.assertIn("HX-Request", response["Vary"])
 
@@ -232,6 +233,7 @@ class CatalogPageTests(CatalogData):
 class EmptyCatalogTests(TestCase):
     def test_empty_library_is_not_reported_as_failed_search(self):
         response = self.client.get(reverse("library:catalog"), {"type": "models"})
-        self.assertContains(response, "В библиотеке пока нет ресурсов.")
+        self.assertContains(response, "В разделе «Готовые модели» пока нет ресурсов.")
         self.assertNotContains(response, "Ничего не найдено")
+        self.assertContains(response, "data-import-open", count=2)
         self.assertContains(response, "Без коллекции")

@@ -21,4 +21,10 @@ document.addEventListener("click", (event) => {
   if (collapsed) root.dataset.nav = "collapsed";
   else delete root.dataset.nav;
   localStorage.setItem(NAV_KEY, collapsed ? "collapsed" : "open");
+  announceNav();
 });
+
+function announceNav() {
+  document.getElementById("nav-toggle")?.setAttribute("aria-expanded", String(root.dataset.nav !== "collapsed"));
+}
+document.addEventListener("DOMContentLoaded", announceNav);

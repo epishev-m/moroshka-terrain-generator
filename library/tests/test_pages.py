@@ -1,3 +1,4 @@
+from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
@@ -12,6 +13,11 @@ class NavigationTests(TestCase):
         self.assertContains(response, reverse("library:catalog"))
         self.assertContains(response, reverse("library:admin_home"))
         self.assertContains(response, "<li>В разработке</li>")
+
+    def test_tab_icon_is_served(self):
+        page = self.client.get(reverse("library:home"))
+        self.assertContains(page, '<link rel="icon" type="image/svg+xml" href="/static/library/favicon.svg">')
+        self.assertIsNotNone(finders.find("library/favicon.svg"))
 
     def test_admin_home_lists_sections_and_menu_shows_them(self):
         response = self.client.get(reverse("library:admin_home"))

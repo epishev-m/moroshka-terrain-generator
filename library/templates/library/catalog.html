@@ -10,7 +10,9 @@
   <section class="content">
     <div class="row">
       <h1>{{ title }}</h1>
-      <button type="button" id="import-open" class="primary icon-button" title="Импорт" aria-label="Импорт"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" id="import-open" class="primary icon-button" title="Импорт" aria-label="Импорт" aria-haspopup="dialog" data-import-open>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
     </div>
     <form id="filters" class="filterbar" action="{{ page_url }}"
           hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
@@ -53,13 +55,14 @@
       <a class="button" href="{{ reset_url }}">Сбросить</a>
       <noscript><button>Применить</button></noscript>
     </form>
+    {% include "library/_catalog_summary.html" %}
     <div id="results">
       {% include "library/_catalog_results.html" %}
     </div>
     {# Вид ресурса задаёт открытый тип каталога. Идентификаторы полей общие со страницей замены: обе формы обслуживает import.js. #}
     <dialog id="import-dialog" class="window" aria-labelledby="import-title">
       <div class="row">
-        <h2 id="import-title">Импорт STL · {{ title }}</h2>
+        <h2 id="import-title">{% if preset_template %}Новый шаблон{% elif import_kind == "element" %}Новый модуль{% elif import_kind == "cutter" %}Новый вырез{% else %}Новая модель{% endif %}</h2>
         <button type="button" id="import-close" class="icon-button" title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <form id="import-form" class="side detail edit" method="post" enctype="multipart/form-data"
@@ -68,22 +71,29 @@
         <input type="hidden" name="kind" id="import-kind" value="{{ import_kind }}">
         {% if preset_template %}<input type="hidden" name="preset_template" value="1">{% endif %}
         <div class="panel">
-          <label>Файл STL
-            <input type="file" name="stl" id="import-stl" accept=".stl" required
+          {# Окно выбора файла открывает только кнопка: подпись и имя файла — обычный текст. #}
+          <div class="file">
+            <h3 class="caption">{% if preset_template %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}</h3>
+            <input type="file" class="visually-hidden" aria-label="{% if preset_template %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}" name="stl" id="import-stl" accept=".stl" required autofocus
                    data-batch-url="{% url 'library:resource_import_batch' %}"
                    data-item-url="{% url 'library:resource_import_item' %}"
-                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
-          </label>
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
+            <div class="empty file-pick-box"><p>Файл STL не выбран.</p><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Выбрать файл</label></div>
+          </div>
+          {# Отчёты о файлах сервер присылает сюда вне основной области ответа: каждый стоит под своим полем. #}
+          <div id="import-report"></div>
           {% if import_kind == "element" %}
-          <label>Вырез, необязательно
-            <input type="file" name="cutter" id="import-cutter" accept=".stl"
-                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change">
-            <small>Объём, который вычитают из плитки перед установкой модуля. Файл в тех же координатах, что и модуль. Вырез сохранится отдельным ресурсом и будет привязан к модулю.</small>
-          </label>
+          <div class="file" id="import-cutter-field" hidden>
+            <h3 class="caption">Файл выреза <span class="hint" tabindex="0" role="note" aria-label="Необязательно. Сохранится отдельным ресурсом, привязанным к модулю. Координаты те же, что у модуля." data-tip="Необязательно. Сохранится отдельным ресурсом, привязанным к модулю. Координаты те же, что у модуля."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
+            <input type="file" class="visually-hidden" aria-label="Файл выреза" name="cutter" id="import-cutter" accept=".stl"
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
+            <div class="empty file-pick-box"><p>Файл STL не выбран.</p><label for="import-cutter" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Выбрать файл</label></div>
+          </div>
+          <div id="import-cutter-report"></div>
           <input type="file" name="cutter_preview" id="import-cutter-preview" hidden>
           {% endif %}
           <input type="file" name="preview" id="import-preview" hidden>
-          <p class="muted htmx-indicator">Проверяем файл…</p>
+          <p class="muted htmx-indicator" id="import-checking" role="status">Проверяем файл…</p>
         </div>
         <div class="panel stage" hidden>
           <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра" hidden>
