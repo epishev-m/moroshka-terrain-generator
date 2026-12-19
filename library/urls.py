@@ -25,6 +25,4 @@ urlpatterns = [
     path("admin/", views.admin_home, name="admin_home"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),
     path("admin/groups/", views.admin_groups, name="admin_groups"),
-    path("admin/tags/", views.admin_tags, name="admin_tags"),
-    path("admin/users/", views.admin_users, name="admin_users"),
 ]

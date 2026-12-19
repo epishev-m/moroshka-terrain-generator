@@ -70,8 +70,7 @@ button, input, select {
   cursor: pointer;
 }
 button:hover, select:hover { border-color: #6c9982; }
-:focus-visible { outline: 3px solid #ffbb55; outline-offset: 2px; box-shadow: 0 0 0 2px #193c34; }
-input[name$="name"]:focus-visible, textarea[name$="description"]:focus-visible { outline: none; box-shadow: none; }
+:focus-visible { outline: none; }
 .primary { background: #22664e; color: white; border-color: transparent; }
 
 .row, .tabs {
@@ -288,7 +287,6 @@ input[type=text], textarea { cursor: text; }
 .edit label.file-button.small { flex: none; height: 30px; padding: 0 7px; border-radius: 7px; }
 .edit label.file-button:hover { border-color: #6c9982; }
 .edit label.file-pick { font-size: 15px; font-weight: 600; color: white; background: #22664e; border-color: transparent; border-radius: 9px; }
-input:focus-visible + .file-button { outline: 3px solid #ffbb55; outline-offset: 2px; box-shadow: 0 0 0 2px #193c34; }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .checks li { display: flex; align-items: center; gap: 8px; }
 .checks .ok { flex: none; width: 20px; height: 20px; }
@@ -337,6 +335,13 @@ a.button.danger:hover { border-color: var(--alert-text); }
   color: var(--text);
 }
 .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; }
+.usage-section + .usage-section { margin-top: 16px; }
+.usage-section summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.usage-section summary::-webkit-details-marker { display: none; }
+.usage-section summary::before { content: ""; border: 5px solid transparent; border-left: 7px solid currentColor; border-right: 0; }
+.usage-section[open] summary::before { transform: rotate(90deg); }
+.usage-section summary .caption { margin: 0; }
+.usage-section[open] summary { margin-bottom: 12px; }
 .usage-item { margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
 .usage-item:last-child { margin-bottom: 0; }
 /* Колонка значений стоит на одной линии со строками вне рамки. */
@@ -348,13 +353,9 @@ a.button.danger:hover { border-color: var(--alert-text); }
 .linked-module .facts { margin-bottom: 0; }
 .linked-module + .linked-module { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); }
-.tags { list-style: none; margin: 0; padding: 0; }
-.tags li { padding: 7px 0; border-top: 1px solid var(--chip); }
-.tags li:first-child { border-top: 0; }
-/* Название группы тегов и её действия стоят одной строкой. */
-.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.card-head b { margin: 0 auto 0 0; overflow-wrap: anywhere; min-width: 0; }
-.card-head .actions { margin: 0; gap: 6px; }
+.files { list-style: none; margin: 0; padding: 0; }
+.files li { padding: 7px 0; border-top: 1px solid var(--chip); }
+.files li:first-child { border-top: 0; }
 
 /* Импорт и карточка ресурса */
 a.button { border: 1px solid var(--border); border-radius: 9px; padding: 11px 14px; background: var(--surface); }
@@ -365,10 +366,18 @@ a.button.primary { background: #22664e; border-color: transparent; }
 .with-icon, a.button.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; height: 42px; padding: 0 14px; line-height: 1; white-space: nowrap; }
 .with-icon svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
 a.button.with-icon.small, button.with-icon.small { height: 30px; padding: 0 9px; gap: 6px; border-radius: 7px; }
-.tags li > * { vertical-align: middle; }
+.files li > * { vertical-align: middle; }
 .actions a.button:hover { text-decoration: none; }
 .actions a.button:not(.primary, .danger) { color: inherit; }
-.window div:has(> .actions:last-child) + .file.divided { margin-top: 16px; }
+.window div:has(> .actions:last-child) + .file.divided,
+#directory-form .actions + .file.divided { margin-top: 16px; }
+#directory-form .usage-item:has(+ [hidden]) { margin-bottom: 0; }
+@media (max-width: 600px) {
+  :is(#directory-form, #import-form:has(#import-type[value="products"])) .facts.aligned { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  :is(#directory-form, #import-form:has(#import-type[value="products"])) .facts dt { padding-top: 0; }
+  :is(#directory-form, #import-form:has(#import-type[value="products"])) .facts dd + dt { margin-top: 6px; }
+  #directory-form .actions { gap: 8px; }
+}
 .with-icon.small svg { width: 15px; height: 15px; stroke-width: 2.2; }
 .actions.inline { display: flex; gap: 6px; margin: 6px 0 0; }
 button:disabled { opacity: .5; cursor: default; }
@@ -494,8 +503,6 @@ form.alert p { margin: 0; }
 .alert.notice p { margin: 0 0 6px; }
 .alert.notice ul { margin: 0 0 6px; padding-left: 20px; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.choices { margin-bottom: 14px; }
-.choices > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .edit label.check, label.check {
   display: inline-flex;
   align-items: center;
@@ -506,7 +513,6 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   cursor: pointer;
 }
 .edit label.check input { display: inline-block; width: 17px; height: 17px; margin: 0; accent-color: #22664e; }
-.choices small { display: block; }
 .edit .alert { margin: 0 0 16px; }
 .content h2 { font-size: 19px; margin: 24px 0 10px; }
 .files { margin-bottom: 14px; }
@@ -556,6 +562,9 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .side.detail .viewer { aspect-ratio: auto; height: clamp(360px, 54vh, 600px); }
 .side .panel.stage { position: static; }
 #import-details:empty { display: none; }
+#import-form:has(#import-type[value="products"]) { row-gap: 16px; }
+#import-form:has(#import-type[value="products"]) :is(#import-report, #import-details) > :last-child { margin-bottom: 0; }
+#import-form:has(#import-type[value="products"]) #import-details > .actions:first-child { margin-top: 0; }
 
 /* Окно импорта и окно карточки ресурса поверх каталога */
 .window {
@@ -591,10 +600,18 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* Область прокрутки шире формы, иначе рамка фокуса у края обрезается. */
 /* Строки по содержимому: в окне ограниченной высоты панель с overflow иначе сжимается до нуля. */
 .window > form { margin: 16px -20px -20px; padding: 0 20px 20px; grid-auto-rows: max-content; }
+#resource-form { scrollbar-gutter: stable; }
 .window .stage .viewer { height: clamp(220px, 38vh, 360px); }
-/* Файл выбран: окно шире, просмотр справа и остаётся на месте, пока прокручиваются поля. */
+/* Карточки и создание записей сохраняют размер при смене содержимого. */
+.window:has(> :is(#resource-form, #import-form, #directory-form)) {
+  width: 1180px;
+  max-width: calc(100vw - 32px);
+  height: min(860px, calc(100dvh - 32px));
+}
+/* На широком экране просмотр справа остаётся на месте при прокрутке полей. */
 @media (min-width: 900px) {
-  .window:has(.stage:not([hidden])) { width: min(1180px, calc(100vw - 32px)); }
+  /* Свободное место под просмотром остаётся в нижней строке, чтобы зазор между блоками не менялся. */
+  #resource-form, #import-form:has(#import-type[value="products"]):has(.stage:not([hidden])) { grid-template-rows: max-content 1fr; }
   .window > .side:has(> .stage:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; }
   .window > .side > .panel.stage { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 0; }
   .window > .side > .stage .viewer { height: clamp(300px, calc(100vh - 240px), 640px); }
@@ -603,7 +620,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .htmx-indicator { display: none; }
 .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: block; }
 /* Пока сохранение идёт, повторное нажатие не отправляет форму второй раз. */
-form.htmx-request #import-save, form.htmx-request #resource-save { pointer-events: none; opacity: .6; }
+form.htmx-request #import-save { pointer-events: none; opacity: .6; }
 .viewer-status { margin: 8px 0 14px; font-size: 13px; }
 .viewer-status[hidden] + * { margin-top: 14px; }
 .stage p { margin: 0; padding: 12px 16px; font-size: 13px; border-top: 1px solid var(--border); }
@@ -686,4 +703,26 @@ form.htmx-request #import-save, form.htmx-request #resource-save { pointer-event
 .picker-list .picked .art { flex: none; width: 72px; height: 56px; }
 .picker-list .picked b, .picker-list .picked small { display: block; overflow-wrap: anywhere; }
 .picker-list .picked small { color: var(--muted); }
-#picker-form input[type=search] { width: 100%; margin-bottom: 12px; }
+#picker-form input[type=search], #collection-picker input[type=search] { width: 100%; margin-bottom: 12px; }
+
+#admin-body .art svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 64px;
+  height: 64px;
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#admin-body .card { overflow-wrap: anywhere; }
+#admin-body .card h2 { margin: 0; font-size: 18px; }
+#admin-body .card p { margin: 12px 0 0; color: var(--muted); }
+.window > .record-body { overflow-y: auto; margin-top: 16px; overflow-wrap: anywhere; }
+
+#delete-dialog > .related { overflow-y: auto; }
+
+#directory-form select { width: 100%; min-width: 0; }
+#directory-form :is(select, input[type=hidden]) + .file.divided { margin-top: 16px; }

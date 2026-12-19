@@ -1,7 +1,7 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
-import { syncCollections } from "./tile-fields.js";
 import { autosize } from "./autosize.js";
 import { setupPicker } from "./picker.js";
+import { replaceFile } from "./card-navigation.js";
 
 const dialog = document.getElementById("resource-dialog");
 const form = document.getElementById("resource-form");
@@ -9,7 +9,7 @@ const closeUrl = document.getElementById("resource-close").href;
 const container = document.getElementById("resource-viewer");
 const status = container.nextElementSibling;
 const tabs = document.getElementById("viewer-tabs");
-const save = document.getElementById("resource-save");
+
 const primaryUrl = container.dataset.model;
 
 // Окно открывается раньше просмотра: в скрытом окне кадр считается по нулевому размеру.
@@ -26,35 +26,70 @@ document.addEventListener("click", (event) => {
   event.target.closest("[data-close]")?.closest("dialog").close();
 });
 
-syncCollections(form);
-form.addEventListener("change", () => syncCollections(form));
 
-// Закрытие окна с несохранённой правкой сначала предлагает её сохранить.
-const unsaved = document.getElementById("unsaved-dialog");
-const saveRow = document.getElementById("resource-save-row");
-let dirty = !saveRow.hidden;
-form.addEventListener("input", () => {
-  dirty = true;
-  saveRow.hidden = false;
-});
 autosize(form);
-function askToSave(event) {
-  if (!dirty) return;
-  event.preventDefault();
-  if (!unsaved.open) unsaved.showModal();
+const list = form.querySelector("#product-collections");
+if (list) {
+  const picker = document.getElementById("collection-picker");
+  const filters = picker.querySelector("form");
+  const search = filters.querySelector("input[type=search]");
+  const results = picker.querySelector(".picker-list");
+  const choices = results.querySelectorAll("[data-pick-collection]");
+  const inputs = new Map(Array.from(list.querySelectorAll("input"), input => [input.value, input]));
+
+  function filterCollections() {
+    const query = search.value.trim().toLowerCase();
+    for (const choice of choices) {
+      choice.hidden = inputs.get(choice.dataset.pickCollection).checked ||
+        !choice.querySelector("b").textContent.toLowerCase().includes(query);
+    }
+    const empty = results.querySelector("p");
+    empty.hidden = !!results.querySelector(".picked:not([hidden])");
+    if (!choices.length) empty.textContent = "Коллекций пока нет.";
+    else if (!list.querySelector("input:not(:checked)")) empty.textContent = "Изделие уже добавлено во все коллекции.";
+    else empty.textContent = "По вашему запросу коллекций не найдено.";
+    results.scrollTop = 0;
+  }
+
+  function refreshCollections() {
+    for (const input of inputs.values()) input.parentElement.hidden = !input.checked;
+    list.hidden = !list.querySelector("input:checked");
+    filters.reset();
+    filterCollections();
+  }
+
+  filters.addEventListener("submit", event => event.preventDefault());
+  filters.addEventListener("input", filterCollections);
+  results.addEventListener("click", event => {
+    const choice = event.target.closest("[data-pick-collection]");
+    if (!choice) return;
+    const input = inputs.get(choice.dataset.pickCollection);
+    picker.close();
+    input.checked = true;
+    list.open = true;
+    refreshCollections();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const unlink = document.getElementById("unlink-collection-dialog");
+  let selectedCollection;
+  list.addEventListener("click", event => {
+    const remove = event.target.closest("[data-remove-collection]");
+    if (!remove) return;
+    selectedCollection = remove.closest(".file").querySelector("input");
+    unlink.querySelector("[data-collection-name]").textContent = remove.dataset.removeCollection;
+  });
+  unlink.querySelector("[data-confirm-removal]").addEventListener("click", () => {
+    unlink.close();
+    const input = selectedCollection;
+    input.checked = false;
+    refreshCollections();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  refreshCollections();
 }
-dialog.addEventListener("cancel", askToSave);
-document.getElementById("resource-close").addEventListener("click", askToSave);
-document.getElementById("unsaved-save").addEventListener("click", () => {
-  // Окно вопроса закрывается раньше отправки: незаполненное поле браузер покажет в карточке.
-  unsaved.close();
-  const then = document.createElement("input");
-  then.type = "hidden";
-  then.name = "then";
-  then.value = "close";
-  form.append(then);
-  form.addEventListener("invalid", () => then.remove(), { capture: true, once: true });
-  form.requestSubmit();
+dialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  document.getElementById("resource-close").click();
 });
 dialog.addEventListener("close", () => {
   location.href = closeUrl;
@@ -144,7 +179,6 @@ function setupReplacement() {
   function dropReplacement() {
     generation += 1;
     fill(previewInput, null);
-    save.disabled = false;
     replacement?.dispose();
     replacement = null;
     show(current);
@@ -166,7 +200,7 @@ function setupReplacement() {
     }
     const started = generation;
     // Без превью файл не заменить: кнопка ждёт его.
-    save.disabled = true;
+    showCurrentFile();
     try {
       const parsed = parseSTL(await file.arrayBuffer());
       if (started !== generation) {
@@ -178,7 +212,7 @@ function setupReplacement() {
       const blob = await renderPreview(parsed);
       if (started !== generation) return;
       fill(previewInput, blob);
-      save.disabled = false;
+      enableReplacement();
     } catch (error) {
       if (started !== generation) return;
       status.textContent = "Браузер не смог показать новый файл, превью не создано. Без превью файл не заменить.";
@@ -190,10 +224,19 @@ function setupReplacement() {
     if (!fileInput.files.length) event.preventDefault();
   });
   // Отклонённый файл не должен уйти на сервер при сохранении свойств.
+  function enableReplacement() {
+    const button = facts.querySelector("[data-replace-file]");
+    if (button) button.disabled = !previewInput.files.length;
+  }
   report.addEventListener("htmx:afterSwap", () => {
+    enableReplacement();
     if (report.querySelector("[data-rejected]")) keepCurrentFile();
   });
   facts.addEventListener("click", (event) => {
+    if (event.target.closest("[data-replace-file]")) {
+      replaceFile(form);
+      return;
+    }
     if (!event.target.closest("[data-keep-file]")) return;
     keepCurrentFile();
     showCurrentFile();
@@ -227,7 +270,7 @@ function setupLinks() {
     fileInput.value = "";
     fill(previewInput, null);
     idInput.value = id;
-    linkForm.submit();
+    linkForm.requestSubmit();
   }
 
   setupPicker(assignExisting);

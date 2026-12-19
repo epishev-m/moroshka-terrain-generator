@@ -2,7 +2,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from library import services
-from library.models import CatalogType, Collection, Tag, TagGroup, TechnicalGroup
+from library.models import CatalogType, Collection, TechnicalGroup
 
 from .test_models import make_model, make_component, make_product
 
@@ -18,30 +18,21 @@ class CatalogData(TestCase):
         cls.catacombs = Collection.objects.create(name="Катакомбы", technical_group=cls.standard)
         cls.station = Collection.objects.create(name="Станция", technical_group=cls.compact)
 
-        setting = TagGroup.objects.create(name="Сеттинг")
-        material = TagGroup.objects.create(name="Материал")
-        cls.fantasy = Tag.objects.create(name="Фэнтези", group=setting)
-        cls.scifi = Tag.objects.create(name="Sci-Fi", group=setting)
-        cls.universal = Tag.objects.create(name="Универсальный", group=setting)
-        cls.metal = Tag.objects.create(name="Металл", group=material)
-        cls.wood = Tag.objects.create(name="Дерево", group=material)
-
         # Модель без ссылок, модель изделия, модели детали и выреза одного компонента.
         cls.blank = make_model("Заготовка пола")
-        cls.blank.tags.set([cls.fantasy])
         cls.floor_model = make_model("Пол, файл")
         cls.part_model = make_model("Люк, деталь")
         cls.cutter_model = make_model("Люк, вырез")
 
         cls.masonry = make_product(
-            "Каменная кладка", cls.standard, cls.floor_model, [cls.fantasy], [cls.catacombs]
+            "Каменная кладка", cls.floor_model, [cls.catacombs]
         )
         cls.armor = make_product(
-            "Бронеплита", cls.compact, cls.floor_model, [cls.scifi, cls.metal], [cls.station]
+            "Бронеплита", cls.floor_model, [cls.station]
         )
-        cls.smooth = make_product("Гладкая плита", cls.large, cls.floor_model, [cls.universal])
-        cls.hatch = make_component("Ревизионный люк", cls.part_model, cls.cutter_model, [cls.scifi, cls.metal])
-        cls.ring = make_component("Кольцо с проушиной", cls.part_model, None, [cls.fantasy, cls.metal, cls.wood])
+        cls.smooth = make_product("Гладкая плита", cls.floor_model)
+        cls.hatch = make_component("Ревизионный люк", cls.part_model, cls.cutter_model)
+        cls.ring = make_component("Кольцо с проушиной", cls.part_model, None)
 
     def assertFound(self, expected, catalog_type, **filters):
         found = services.find_resources(catalog_type, **filters)
@@ -59,35 +50,25 @@ class FindResourcesTests(CatalogData):
         self.assertFound([self.masonry], PRODUCTS, query="  КАМЕННАЯ   кл ")
         self.assertFound([self.armor, self.smooth], PRODUCTS, query="плит")
 
-    def test_any_selected_tag_matches_and_resource_is_listed_once(self):
-        """Сценарии: фэнтези с универсальным; компонент с двумя выбранными тегами."""
-        self.assertFound(
-            [self.masonry, self.smooth], PRODUCTS, tag_ids=[self.fantasy.pk, self.universal.pk]
-        )
-        self.assertFound([self.ring], COMPONENTS, tag_ids=[self.wood.pk])
-        found = services.find_resources(COMPONENTS, tag_ids=[self.metal.pk, self.wood.pk])
-        self.assertEqual([r.name for r in found], ["Кольцо с проушиной", "Ревизионный люк"])
-
-    def test_two_groups_tag_and_name_part(self):
-        """Сценарий: группы ограничивают изделия, для моделей и компонентов — только тег и поиск."""
+    def test_two_groups_and_name_part(self):
+        """Сценарий: группы ограничивают изделия, для моделей и компонентов — только поиск."""
         filters = dict(
             technical_group_ids=[self.standard.pk, self.compact.pk],
-            tag_ids=[self.fantasy.pk],
             query="к",
         )
         self.assertFound([self.masonry], PRODUCTS, **filters)
-        self.assertFound([self.ring], COMPONENTS, **filters)
-        self.assertFound([self.blank], MODELS, **filters)
+        self.assertFound([self.ring, self.hatch], COMPONENTS, **filters)
+        self.assertFound([self.blank, self.part_model, self.cutter_model], MODELS, **filters)
         self.assertFound(
             [self.armor], PRODUCTS, technical_group_ids=[self.compact.pk, self.large.pk], query="бро"
         )
 
     def test_group_change_keeps_components(self):
-        """Сценарий: смена группы не меняет список компонентов с тегом Sci-Fi."""
+        """Сценарий: смена группы не меняет список компонентов."""
         for group in (self.standard, self.compact):
             with self.subTest(group.name):
                 self.assertFound(
-                    [self.hatch], COMPONENTS, technical_group_ids=[group.pk], tag_ids=[self.scifi.pk]
+                    [self.hatch, self.ring], COMPONENTS, technical_group_ids=[group.pk]
                 )
 
     def test_collections_and_without_collection(self):
@@ -104,11 +85,9 @@ class FindResourcesTests(CatalogData):
         found = services.find_resources(PRODUCTS, collection_ids=[self.station.pk, second.pk])
         self.assertEqual([r.pk for r in found], [self.armor.pk])
 
-    def test_tags_of_model_do_not_reach_its_product(self):
-        """Сценарий: тег модели не находит изделие без тегов, модель находится."""
-        bare = make_product("Голая плита", self.standard, self.blank)
-        self.assertNotIn(bare, services.find_resources(PRODUCTS, tag_ids=[self.fantasy.pk]))
-        self.assertFound([self.blank], MODELS, tag_ids=[self.fantasy.pk])
+    def test_model_name_does_not_match_product(self):
+        """Сценарий: поиск изделия учитывает его собственное название."""
+        bare = make_product("Голая плита", self.blank)
         self.assertFound([bare], PRODUCTS, query="голая")
         self.assertFound([], PRODUCTS, query="заготовка")
 
@@ -171,15 +150,14 @@ class CatalogPageTests(CatalogData):
             type="products",
             q="пли",
             group=[self.standard.pk, self.compact.pk],
-            tag=[self.scifi.pk, self.universal.pk],
         )
         self.assertEqual(self.names(response), ["Бронеплита"])
         self.assertContains(response, "Найдено 1")
-        components = self.open(type="components", q="к", tag=[self.fantasy.pk])
+        components = self.open(type="components", q="кольцо")
         self.assertEqual(self.names(components), ["Кольцо с проушиной"])
 
     def test_malformed_values_are_ignored(self):
-        response = self.open(type="products", group=["abc", ""], tag=["-1x"], collection=["?"])
+        response = self.open(type="products", group=["abc", ""], collection=["?"])
         self.assertEqual(len(response.context["resources"]), 3)
 
     def test_import_window_takes_type_from_the_tab(self):
@@ -200,28 +178,25 @@ class CatalogPageTests(CatalogData):
                 self.assertContains(page, 'name="cutter"', count=int(catalog_type == "components"))
         self.assertEqual(self.client.get(reverse("library:resource_import")).status_code, 405)
 
-    def test_picker_lists_models_by_search_and_tags(self):
+    def test_picker_lists_models_by_search(self):
         picker = reverse("library:model_picker")
         everything = self.client.get(picker)
         for model in (self.blank, self.floor_model, self.part_model, self.cutter_model):
             self.assertContains(everything, f'data-pick-model="{model.pk}"')
         self.assertNotContains(everything, "Бронеплита")
-        found = self.client.get(picker, {"q": "люк", "tag": [self.fantasy.pk]})
+        found = self.client.get(picker, {"q": "нет совпадений"})
         self.assertContains(found, "не подходит ни одна модель")
-        tagged = self.client.get(picker, {"tag": [self.fantasy.pk]})
-        self.assertContains(tagged, "data-pick-model", count=1)
-        self.assertContains(tagged, self.blank.viewer_url)
 
     def test_panel_lists_filters_and_marks_selection(self):
         response = self.open(
             type="products", group=[self.standard.pk], collection=["none", self.station.pk]
         )
-        for text in ("Группы", "Катакомбы", "Без коллекции", "Sci-Fi"):
+        for text in ("Группы", "Катакомбы", "Без коллекции"):
             self.assertContains(response, text)
         self.assertContains(
             response, f'name="group" value="{self.standard.pk}" checked', html=False
         )
-        self.assertEqual(response.context["counts"], {"group": 1, "collection": 2, "tag": 0})
+        self.assertEqual(response.context["counts"], {"group": 1, "collection": 2})
 
     def test_models_and_components_disable_and_ignore_product_filters(self):
         expected = {
@@ -236,8 +211,7 @@ class CatalogPageTests(CatalogData):
                 self.assertEqual(self.names(response), names)
                 self.assertContains(response, 'name="collection" value="none" disabled')
                 self.assertContains(response, f'name="group" value="{self.large.pk}" disabled')
-                self.assertContains(response, f'name="tag" value="{self.metal.pk}">')
-                self.assertEqual(response.context["counts"], {"group": 0, "collection": 0, "tag": 0})
+                self.assertEqual(response.context["counts"], {"group": 0, "collection": 0})
 
     def test_reset_keeps_type(self):
         response = self.open(type="models", q="нет такого")
@@ -248,7 +222,7 @@ class CatalogPageTests(CatalogData):
     def test_htmx_gets_results_with_counters(self):
         response = self.client.get(
             reverse("library:catalog"),
-            {"type": "components", "tag": [self.wood.pk]},
+            {"type": "components", "q": "кольцо"},
             headers={"HX-Request": "true"}
         )
         self.assertContains(response, "Кольцо с проушиной")

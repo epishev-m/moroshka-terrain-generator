@@ -2,12 +2,12 @@
 <dialog id="resource-dialog" class="window" aria-labelledby="resource-title">
   <div class="row">
     <h2 id="resource-title">{{ resource.kind_label }}</h2>
-    <a class="button icon-button" id="resource-close" href="{{ reset_url }}" title="Закрыть" aria-label="Закрыть" autofocus>{% include "library/_icon.html" with icon="cancel" %}</a>
+    <a class="button icon-button" id="resource-close" href="{{ back_url|default:reset_url }}" title="Закрыть" aria-label="Закрыть" autofocus>{% include "library/_icon.html" with icon="cancel" %}</a>
   </div>
-  {# Отвязку выреза отправляет отдельная форма: в форме свойств кнопка одна, и Enter в поле сохраняет. #}
-  <form id="resource-actions" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}</form>
-  {% for component in usage.part_components %}<form id="unlink-component-{{ component.pk }}" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}<input type="hidden" name="action" value="unlink_component"><input type="hidden" name="component_id" value="{{ component.pk }}"></form>
-  {% endfor %}  <form id="resource-form" class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{{ resource.get_absolute_url }}">
+  {# Отвязку выреза отправляет отдельная форма: свойства сохраняются автоматически. #}
+  <form id="resource-actions" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}{% if chosen_type == "products" %}<input type="hidden" name="model_id" value="{{ resource.model_id }}">{% endif %}</form>
+  {% for component in usage.components %}<form id="unlink-component-{{ component.pk }}" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}<input type="hidden" name="action" value="{% if component.cutter_id == resource.pk %}unlink_component_cutter{% else %}unlink_component{% endif %}"><input type="hidden" name="component_id" value="{{ component.pk }}"></form>
+  {% endfor %}  <form id="resource-form" data-autosave class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{{ resource.get_absolute_url }}{% if back_url %}?back={{ back_url|urlencode }}{% endif %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="update">
     <div class="panel">
@@ -37,30 +37,23 @@
         </div>
       </div>
       {% if usage %}
-      <div class="file divided" id="usage">
-        <h3 class="caption">Использование</h3>
-      </div>
-      <div>
-        {% if usage.products %}<dl class="facts aligned">
-          <dt>Изделия</dt>
-          <dd>{% for product in usage.products %}<a class="link" href="{{ product.get_absolute_url }}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
-        </dl>{% endif %}
-        {% for component in usage.part_components %}<div class="usage-item">
-        <dl class="facts aligned">
-          <dt>Компонент</dt>
-          <dd>{{ component.name }}</dd>
-          <dt>Описание</dt>
-          <dd>{{ component.description|default:"—"|linebreaksbr }}</dd>
-        </dl>
-        <div class="actions">
-          <a class="button with-icon" href="{{ component.get_absolute_url }}" title="Открыть карточку компонента">{% include "library/_icon.html" with icon="view" %}Открыть</a>
-          <button type="button" class="with-icon" data-confirm="unlink-component-{{ component.pk }}-dialog" title="Компонент останется в каталоге без детали">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
-        </div>
-        </div>{% endfor %}
-        {% if usage.cutter_components %}<dl class="facts aligned">
-          <dt>Компоненты, вырез</dt>
-          <dd>{% for component in usage.cutter_components %}<a class="link" href="{{ component.get_absolute_url }}">{{ component.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
-        </dl>{% endif %}
+      <div class="file divided">
+        {% if usage.components %}
+        <details class="usage-section" open>
+          <summary><h3 class="caption">Компоненты</h3></summary>
+          {% for component in usage.components %}
+            {% include "library/_usage_item.html" with item=component kind="компонента" target="component" only %}
+          {% endfor %}
+        </details>
+        {% endif %}
+        {% if usage.products %}
+        <details class="usage-section" open>
+          <summary><h3 class="caption">Изделия</h3></summary>
+          {% for product in usage.products %}
+            {% include "library/_usage_item.html" with item=product kind="изделия" target="product" only %}
+          {% endfor %}
+        </details>
+        {% endif %}
       </div>
       {% endif %}
       {% else %}
@@ -73,14 +66,11 @@
           <dd><input type="text" name="name" id="resource-name" required maxlength="200" autocomplete="off" value="{{ name }}"></dd>
           <dt><label for="resource-description">Описание</label></dt>
           <dd><textarea name="description" id="resource-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
-          {% if chosen_type == "products" %}
-          <dt>Размер</dt>
-          <dd>1×1</dd>
-          <dt>Форма клетки</dt>
-          <dd>{{ resource.get_cell_shape_display }}</dd>
-          {% endif %}
         </dl>
         <div class="actions">
+          {% if chosen_type == "products" %}
+          <button type="button" class="with-icon" data-confirm="collection-picker">{% include "library/_icon.html" with icon="add" %}Добавить в коллекцию</button>
+          {% endif %}
           <a class="button danger with-icon" href="?mode=delete" data-confirm="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
         </div>
       </div>
@@ -103,16 +93,13 @@
       <p class="muted viewer-status" hidden></p>
       {% else %}
       <div class="viewer" id="resource-viewer"></div>
-      <p class="muted viewer-status">У компонента нет ни основы, ни выреза: показывать нечего.</p>
+      <p class="muted viewer-status">{% if chosen_type == "products" %}Модель изделия не выбрана.{% else %}У компонента нет ни основы, ни выреза: показывать нечего.{% endif %}</p>
       {% endif %}
     </div>
     <div class="panel divided">
-      {% include "library/_resource_fields.html" %}
-      {% if chosen_type == "products" and resource.collections.all %}<p class="muted">Сменить группу можно только у изделия без коллекций. Сначала снимите отметки коллекций и сохраните.</p>{% endif %}
+      {% if chosen_type == "products" %}{% include "library/_product_collections.html" %}{% endif %}
       {# Кнопка появляется вместе с первой правкой. После отказа сервера правка уже есть. #}
-      <div class="actions" id="resource-save-row"{% if not error %} hidden{% endif %}>
-        <button id="resource-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button>
-      </div>
+      <small data-save-status role="status"></small>
     </div>
   </form>
 </dialog>
@@ -120,11 +107,11 @@
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
   <div class="row"><h2 id="delete-title">Удаление</h2></div>
   {% if chosen_type == "models" and usage %}
-  <p>Удалить модель «{{ resource.name }}» нельзя, пока на неё ссылаются изделия или компоненты. Сначала удалите их или назначьте им другую модель.</p>
+  <p>Удалить модель «{{ resource.name }}» нельзя, пока на неё ссылаются изделия или компоненты. Сначала отвяжите модель или назначьте другую.</p>
   <ul class="related">{% for item in usage.dependencies %}<li>{{ item }}</li>{% endfor %}</ul>
   <div class="toolbar"><button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Закрыть</button></div>
   {% else %}
-  <p>{% if chosen_type == "models" %}Удалить модель «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с тегами будут удалены.{% elif chosen_type == "products" %}Удалить изделие «{{ resource.name }}» из библиотеки? Связи с коллекциями и тегами будут удалены. Модель «{{ shown.name }}» останется в каталоге.{% else %}Удалить компонент «{{ resource.name }}» из библиотеки? Связи с тегами будут удалены. Модель детали{% if cutter_facts %} и модель выреза останутся{% else %} останется{% endif %} в каталоге.{% endif %} Корзины нет.</p>
+  <p>{% if chosen_type == "models" %}Удалить модель «{{ resource.name }}» из библиотеки? Файл STL и превью будут удалены.{% elif chosen_type == "products" %}Удалить изделие «{{ resource.name }}» из библиотеки? Связи с коллекциями будут удалены. Модель «{{ shown.name }}» останется в каталоге.{% else %}Удалить компонент «{{ resource.name }}» из библиотеки? Модель детали{% if cutter_facts %} и модель выреза останутся{% else %} останется{% endif %} в каталоге.{% endif %} Корзины нет.</p>
   <form method="post" action="{{ resource.get_absolute_url }}" class="toolbar">
     {% csrf_token %}
     <input type="hidden" name="action" value="delete">
@@ -134,27 +121,39 @@
   {% endif %}
 </dialog>
 {# Подтверждения отвязки. Кнопка окна отправляет ту же скрытую форму, что раньше отправляла кнопка «Отвязать». #}
-{% for component in usage.part_components %}
+{% for component in usage.components %}
 <dialog id="unlink-component-{{ component.pk }}-dialog" class="window small confirm" aria-labelledby="unlink-component-{{ component.pk }}-title">
   <div class="row"><h2 id="unlink-component-{{ component.pk }}-title">Отвязка</h2></div>
-  <p>Отвязать модель «{{ resource.name }}» от компонента «{{ component.name }}»? Компонент останется в каталоге без детали.</p>
+  <p>Отвязать модель «{{ resource.name }}» от компонента «{{ component.name }}»? Компонент останется в каталоге без {% if component.cutter_id == resource.pk %}выреза{% else %}детали{% endif %}.</p>
   <div class="toolbar">
     <button form="unlink-component-{{ component.pk }}" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
     <button type="button" class="with-icon" data-close autofocus>Отмена</button>
   </div>
 </dialog>
 {% endfor %}
-{% if chosen_type == "components" %}
-{% if model_facts %}
+{% for product in usage.products %}
+<dialog id="unlink-product-{{ product.pk }}-dialog" class="window small confirm" aria-labelledby="unlink-product-{{ product.pk }}-title">
+  <div class="row"><h2 id="unlink-product-{{ product.pk }}-title">Отвязка</h2></div>
+  <p>Отвязать модель «{{ resource.name }}» от изделия «{{ product.name }}»? Изделие останется в каталоге без модели.</p>
+  <form method="post" action="{{ resource.get_absolute_url }}" class="toolbar">
+    {% csrf_token %}
+    <input type="hidden" name="product_id" value="{{ product.pk }}">
+    <button name="action" value="unlink_product" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-close autofocus>Отмена</button>
+  </form>
+</dialog>
+{% endfor %}
+{% if chosen_type != "models" and model_facts %}
 <dialog id="unlink-model-dialog" class="window small confirm" aria-labelledby="unlink-model-title">
   <div class="row"><h2 id="unlink-model-title">Отвязка</h2></div>
-  <p>Отвязать модель детали «{{ model_facts.model.name }}» от компонента «{{ resource.name }}»? Модель останется в каталоге.</p>
+  <p>Отвязать модель{% if chosen_type == "components" %} детали{% endif %} «{{ model_facts.model.name }}» от {% if chosen_type == "products" %}изделия{% else %}компонента{% endif %} «{{ resource.name }}»? Модель останется в каталоге.</p>
   <div class="toolbar">
     <button form="resource-actions" name="action" value="remove_model" class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
     <button type="button" class="with-icon" data-close autofocus>Отмена</button>
   </div>
 </dialog>
 {% endif %}
+{% if chosen_type == "components" %}
 {% if cutter_facts %}
 <dialog id="unlink-cutter-dialog" class="window small confirm" aria-labelledby="unlink-cutter-title">
   <div class="row"><h2 id="unlink-cutter-title">Отвязка</h2></div>
@@ -181,18 +180,21 @@
     <p class="muted htmx-indicator" id="link-checking" role="status">Проверяем файл…</p>
     <div id="link-report"></div>
     <div class="toolbar">
-      <button id="link-save" class="primary with-icon" disabled>{% include "library/_icon.html" with icon="save" %}Сохранить</button>
+      <button id="link-save" class="primary with-icon" disabled>{% include "library/_icon.html" with icon="save" %}Создать</button>
       <button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
     </div>
   </form>
 </dialog>
 {% endif %}
-<dialog id="unsaved-dialog" class="window small confirm" aria-labelledby="unsaved-title">
-  <div class="row"><h2 id="unsaved-title">Изменения не сохранены</h2></div>
-  <p>Сохранить изменения перед закрытием?</p>
+
+{% if chosen_type == "products" %}
+{% include "library/_collection_picker.html" %}
+<dialog id="unlink-collection-dialog" class="window small confirm" aria-labelledby="unlink-collection-title">
+  <div class="row"><h2 id="unlink-collection-title">Отвязать коллекцию</h2></div>
+  <p>Отвязать коллекцию «<span data-collection-name></span>» от изделия «{{ resource.name }}»?</p>
   <div class="toolbar">
-    <button type="button" class="primary with-icon" id="unsaved-save" autofocus>{% include "library/_icon.html" with icon="save" %}Сохранить</button>
-    <a class="button with-icon" href="{{ reset_url }}">Не сохранять</a>
-    <button type="button" class="with-icon last" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
+    <button type="button" class="danger with-icon" data-confirm-removal>{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-close autofocus>Отмена</button>
   </div>
 </dialog>
+{% endif %}

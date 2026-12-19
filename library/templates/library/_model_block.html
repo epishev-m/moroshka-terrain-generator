@@ -3,34 +3,18 @@
   <h3 class="caption">{{ title }}{% if slot == "cutter" %} <span class="hint" tabindex="0" role="note" aria-label="Модель с объёмом, который вычитают из изделия перед установкой детали. Координаты те же, что у модели детали." data-tip="Модель с объёмом, который вычитают из изделия перед установкой детали. Координаты те же, что у модели детали."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span>{% endif %}</h3>
 </div>
 <div>
+  <dl class="facts aligned">
+    <dt>Модель</dt>
+    <dd class="file-row">{% if facts %}{{ facts.model.name }}{% else %}<span class="muted">{% if slot == "cutter" %}Выреза нет.{% elif chosen_type == "products" %}Модели нет.{% else %}Основы нет.{% endif %}</span>{% endif %}
+      <button type="button" class="with-icon small" data-pick-open="{{ slot }}" title="Выбрать модель из каталога" aria-label="Выбрать модель из каталога">{% include "library/_icon.html" with icon="replace" %}</button>
+    </dd>
+    {% if facts %}{% include "library/_model_facts.html" %}{% endif %}
+  </dl>
   {% if facts %}
-  <dl class="facts aligned">
-    {% if chosen_type == "components" %}
-    <dt>Модель</dt>
-    <dd class="file-row">{{ facts.model.name }}
-      <button type="button" class="with-icon small" data-pick-open="{{ slot }}" title="Выбрать модель из каталога" aria-label="Выбрать модель из каталога">{% include "library/_icon.html" with icon="replace" %}</button>
-    </dd>
-    {% else %}
-    <dt>Название</dt>
-    <dd><a class="link" href="{{ facts.model.get_absolute_url }}">{{ facts.model.name }}</a> · ID {{ facts.model.pk }}</dd>
-    <dt>Файл</dt>
-    <dd>{{ facts.file_name }}</dd>
-    {% endif %}
-    {% include "library/_model_facts.html" %}
-  </dl>
   {% if facts.warnings %}<ul class="warnings">{% for warning in facts.warnings %}<li>{% if slot == "cutter" %}Вырез: {% endif %}{{ warning }}</li>{% endfor %}</ul>{% endif %}
-  {% else %}
-  <dl class="facts aligned">
-    <dt>Модель</dt>
-    <dd class="file-row"><span class="muted">{% if slot == "cutter" %}Выреза нет.{% else %}Основы нет.{% endif %}</span>
-      <button type="button" class="with-icon small" data-pick-open="{{ slot }}" title="Выбрать модель из каталога" aria-label="Выбрать модель из каталога">{% include "library/_icon.html" with icon="replace" %}</button>
-    </dd>
-  </dl>
+  <div class="actions">
+    <a data-related-card class="button with-icon" href="{{ facts.model.get_absolute_url }}" title="Открыть карточку модели">{% include "library/_icon.html" with icon="view" %}Открыть</a>
+    <button type="button" class="with-icon" data-confirm="unlink-{{ slot }}-dialog" title="Модель останется в каталоге">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+  </div>
   {% endif %}
-  {% if facts or chosen_type != "components" %}<div class="actions">
-    {% if facts %}<a class="button with-icon" href="{{ facts.model.get_absolute_url }}" title="Открыть карточку модели">{% include "library/_icon.html" with icon="view" %}Открыть</a>{% endif %}
-    {% if chosen_type != "components" %}<button type="button" class="with-icon" data-pick-open="{{ slot }}" title="Прежняя модель останется в каталоге">{% include "library/_icon.html" with icon="replace" %}Выбрать из каталога</button>{% endif %}
-    {% if chosen_type != "components" %}<button type="button" class="with-icon" data-upload-slot="{{ slot }}" title="Из файла будет создана новая модель"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</button>{% endif %}
-    {% if facts and chosen_type == "components" %}<button type="button" class="with-icon" data-confirm="unlink-{{ slot }}-dialog" title="{% if slot == "cutter" %}Модель выреза останется в каталоге{% else %}Модель детали останется в каталоге{% endif %}">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>{% endif %}
-  </div>{% endif %}
 </div>

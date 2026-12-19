@@ -1,13 +1,13 @@
 {% if error %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
 <div id="import-report" hx-swap-oob="innerHTML">{% if part %}
-<dl class="facts aligned">
+<dl class="facts aligned"{% if chosen_type == "products" and suggested_name %} data-suggested-name="{{ suggested_name }}"{% endif %}>
   {% include "library/_import_source.html" with facts=part slot="model" input="import-stl" %}
   {# Название и описание компонента стоят над блоком. Здесь данные его основы: новой модели их задают, у модели из каталога только показывают. #}
-  {% if chosen_type == "components" %}
+  {% if chosen_type != "models" %}
   {% if part.model %}
   {% if part.model.description %}<dt>Описание</dt>
   <dd>{{ part.model.description|linebreaksbr }}</dd>{% endif %}
-  {% else %}
+  {% elif chosen_type == "components" %}
   <dt><label for="import-model-name">Название</label></dt>
   <dd><input type="text" name="model_name" id="import-model-name" required maxlength="200" autocomplete="off" value="{{ model_name }}"></dd>
   <dt><label for="import-model-description">Описание</label></dt>
@@ -23,8 +23,8 @@
 </dl>
 {% if part.warnings %}<ul class="warnings">{% for warning in part.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
 {% include "library/_duplicates.html" with facts=part slot="model" allow_name="allow_duplicate" %}
-{% if chosen_type == "components" %}<div class="actions">
-  <button type="button" class="with-icon" data-remove-model title="Убрать выбранную основу">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
+{% if chosen_type != "models" %}<div class="actions">
+  <button type="button" class="with-icon" data-remove-model title="Убрать выбранную модель">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
 </div>{% endif %}
 {% endif %}</div>
 <div id="import-cutter-report" hx-swap-oob="innerHTML">{% if cutter %}
@@ -44,4 +44,4 @@
   <button type="button" class="with-icon" data-remove-cutter title="Компонент будет создан без выреза">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
 </div>
 {% endif %}</div>
-{% if part or chosen_type == "components" %}{% include "library/_import_fields.html" %}{% endif %}
+{% if part or chosen_type != "models" %}{% include "library/_import_fields.html" %}{% endif %}

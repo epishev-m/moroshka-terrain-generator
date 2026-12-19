@@ -20,7 +20,7 @@
     <div class="info">
       <small>{{ resource.kind_label }}{% if chosen_type == "products" %} · 1×1{% endif %}</small>
       <b>{{ resource.name }}</b>
-      {% for tag in resource.tags.all %}<span class="chip">{{ tag.name }}</span>{% endfor %}
+      {% if chosen_type == "products" and not shown %}<span class="chip">Без модели</span>{% endif %}
     </div>
   </a>
   {% endwith %}

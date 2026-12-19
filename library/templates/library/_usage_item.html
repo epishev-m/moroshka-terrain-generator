@@ -1,0 +1,14 @@
+<div class="usage-item">
+  <dl class="facts aligned">
+    <dt>{{ item.kind_label }}</dt>
+    <dd>{{ item.name }}</dd>
+    {% if item.description.strip %}
+    <dt>Описание</dt>
+    <dd>{{ item.description|linebreaksbr }}</dd>
+    {% endif %}
+  </dl>
+  <div class="actions">
+    <a data-related-card class="button with-icon" href="{{ item.get_absolute_url }}" title="Открыть карточку {{ kind }}">{% include "library/_icon.html" with icon="view" %}Открыть</a>
+    <button type="button" class="with-icon" data-confirm="unlink-{{ target }}-{{ item.pk }}-dialog" title="Отвязать модель от {{ kind }}">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+  </div>
+</div>

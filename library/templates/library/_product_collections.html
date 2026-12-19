@@ -1,0 +1,9 @@
+<details class="file usage-section" id="product-collections" open{% if not chosen_collections %} hidden{% endif %}>
+  <summary><h3 class="caption">Коллекции</h3></summary>
+  {% for collection in collections %}
+  <div class="file"{% if collection.pk|stringformat:"s" not in chosen_collections %} hidden{% endif %}>
+    <input hidden type="checkbox" name="collections" value="{{ collection.pk }}"{% if collection.pk|stringformat:"s" in chosen_collections %} checked{% endif %}>
+    {% include "library/_directory_link.html" with linked=collection route="library:admin_collections" product_link=True only %}
+  </div>
+  {% endfor %}
+</details>

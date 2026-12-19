@@ -185,22 +185,6 @@ class ComponentServiceTests(ComponentCase):
         fresh = Component.objects.get()
         self.assertEqual((fresh.model, fresh.cutter), (component.model, component.cutter))
 
-    def test_component_gets_several_tags_of_one_group(self):
-        """Сценарий: назначить компоненту «Металл» и «Дерево» из одной группы."""
-        material = services.create_tag_group("Материал")
-        metal = services.create_tag("Металл", material.pk)
-        wood = services.create_tag("Дерево", material.pk)
-        component = self.component()
-
-        services.update_component(component.pk, name="Люк", tag_ids=[metal.pk, wood.pk])
-
-        self.assertEqual(set(component.tags.all()), {metal, wood})
-        for tag in (metal, wood):
-            self.assertEqual(list(services.find_resources("components", tag_ids=[tag.pk])), [component])
-        both = services.find_resources("components", tag_ids=[metal.pk, wood.pk])
-        self.assertEqual(list(both), [component])
-        self.assertFalse(component.model.tags.exists())
-
 
 class ComponentPageTests(ImportPageCase, ComponentCase):
     catalog_type = "components"
@@ -216,33 +200,25 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
         return self.client.post(component.get_absolute_url(), {"action": action, **fields})
 
     def test_new_component_window_opens_whole(self):
-        tag = services.create_tag("Металл", services.create_tag_group("Материал").pk)
         catalog = reverse("library:catalog")
-        page = self.client.get(f"{catalog}?type=components&tag={tag.pk}")
+        page = self.client.get(f"{catalog}?type=components")
         self.assertContains(page, '<div class="panel stage">')
         self.assertContains(page, 'id="import-save"')
-        # Отметка тега в фильтре списка не переходит в новый компонент.
-        self.assertContains(page, f'<input type="checkbox" name="tags" value="{tag.pk}">')
-        self.assertContains(self.client.get(f"{catalog}?type=products"), '<div class="panel stage" hidden>')
-        self.assertNotContains(self.client.get(f"{catalog}?type=products"), 'id="import-save"')
 
         # Отказ без модели оставляет свойства и кнопки на месте.
-        refused = self.save(name=" ", tags=[tag.pk])
+        refused = self.save(name=" ")
         self.assertContains(refused, 'role="alert"')
         self.assertContains(refused, 'id="import-save"')
-        self.assertContains(refused, f'name="tags" value="{tag.pk}" checked')
         self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_component_is_created_without_base_and_cutter(self):
         """Сценарий: создать компонент без основы и без выреза."""
-        tag = services.create_tag("Металл", services.create_tag_group("Материал").pk)
-        response = self.save(name="Люк", description="Заготовка", tags=[tag.pk])
+        response = self.save(name="Люк", description="Заготовка")
         component = Component.objects.get()
         self.assertEqual(response["HX-Redirect"], component.get_absolute_url())
         self.assertEqual((component.name, component.description), ("Люк", "Заготовка"))
         self.assertIsNone(component.model)
         self.assertIsNone(component.cutter)
-        self.assertEqual(list(component.tags.all()), [tag])
         self.assertEqual(StlModel.objects.count(), 0)
         card = self.client.get(component.get_absolute_url())
         self.assertContains(card, "Основы нет.")
@@ -297,7 +273,7 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
         self.assertContains(card, 'id="model-block"')
         self.assertContains(card, 'id="cutter-block"')
         self.assertContains(card, '<dt>Модель</dt>\n    <dd class="file-row">Ревизионный люк\n')
-        self.assertContains(card, f'<a class="button with-icon" href="{part.get_absolute_url()}"')
+        self.assertContains(card, f'<a data-related-card class="button with-icon" href="{part.get_absolute_url()}"')
         for text in ("<dt>Файл</dt>", "· ID", f'<a class="link" href="{part.get_absolute_url()}"'):
             self.assertNotContains(card, text)
         self.assertContains(card, '<dd class="file-row">Ревизионный люк — вырез\n')
@@ -309,7 +285,7 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
 
         models = self.client.get(reverse("library:catalog") + "?type=models")
         self.assertContains(models, 'class="card"', count=2)
-        self.assertContains(self.card(cutter), f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{component.get_absolute_url()}">Ревизионный люк</a></dd>')
+        self.assertContains(self.card(cutter), f'href="{component.get_absolute_url()}" title="Открыть карточку компонента"')
 
     def test_component_without_cutter_says_so(self):
         """Сценарий: создать компонент без выреза."""
@@ -478,12 +454,11 @@ class ComponentPageTests(ImportPageCase, ComponentCase):
             self.post(component, "set_link", slot="cutter", model_id=cutter.pk)
 
         card = self.card(cutter)
-        self.assertContains(
-            card,
-            f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{first.get_absolute_url()}">Люк</a>, '
-            f'<a class="link" href="{second.get_absolute_url()}">Рамка</a></dd>',
-        )
-        self.assertNotContains(card, "<dt>Компонент</dt>")
+        self.assertContains(card, 'class="usage-item"', count=2)
+        self.assertNotContains(card, "Роль модели")
+        for component in (first, second):
+            self.assertContains(card, f"<dd>{component.name}</dd>")
+            self.assertContains(card, f'href="{component.get_absolute_url()}" title="Открыть карточку компонента"')
 
     def test_own_part_cannot_become_cutter_and_part_needs_a_source(self):
         """Сценарий: вырез — своя же деталь."""

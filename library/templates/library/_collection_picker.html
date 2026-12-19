@@ -1,0 +1,17 @@
+<dialog id="collection-picker" class="window small" aria-labelledby="collection-title">
+  <div class="row">
+    <h2 id="collection-title">Добавить в коллекцию</h2>
+    <button type="button" class="icon-button" title="Закрыть" aria-label="Закрыть" data-close>{% include "library/_icon.html" with icon="cancel" %}</button>
+  </div>
+  <form class="edit">
+    <input type="search" placeholder="Поиск по названию" aria-label="Поиск коллекции по названию" autofocus>
+  </form>
+  <div class="picker-list">
+    {% for collection in collections %}
+    <button type="button" class="picked" data-pick-collection="{{ collection.pk }}">
+      <span><b>{{ collection.name }}</b><small>ID {{ collection.pk }} · {{ collection.technical_group.name|default:"Без группы" }}</small></span>
+    </button>
+    {% endfor %}
+    <p class="muted" role="status" hidden>По вашему запросу коллекций не найдено.</p>
+  </div>
+</dialog>

@@ -60,6 +60,8 @@ class Collection(NamedModel):
         TechnicalGroup,
         on_delete=models.PROTECT,
         related_name="collections",
+        null=True,
+        blank=True,
         verbose_name="техническая группа",
     )
 
@@ -67,34 +69,6 @@ class Collection(NamedModel):
         ordering = ["name_normalized", "id"]
         verbose_name = "коллекция"
         verbose_name_plural = "коллекции"
-
-
-class TagGroup(NamedModel):
-    class Meta:
-        ordering = ["name_normalized", "id"]
-        verbose_name = "группа тегов"
-        verbose_name_plural = "группы тегов"
-
-
-class Tag(NamedModel):
-    group = models.ForeignKey(
-        TagGroup,
-        on_delete=models.PROTECT,
-        related_name="tags",
-        verbose_name="группа тегов",
-    )
-
-    class Meta:
-        ordering = ["name_normalized", "id"]
-        verbose_name = "тег"
-        verbose_name_plural = "теги"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["group", "name_normalized"],
-                name="tag_name_unique_in_group",
-                violation_error_message="В этой группе уже есть тег с таким названием.",
-            ),
-        ]
 
 
 class CatalogType(models.TextChoices):
@@ -112,7 +86,6 @@ class StlModel(NamedModel):
     kind_label = "Модель"
 
     description = models.TextField("описание", blank=True)
-    tags = models.ManyToManyField(Tag, blank=True, related_name="stl_models", verbose_name="теги")
 
     # Исходный STL хранится байт в байт. Всё ниже до превью — производные данные,
     # их обновляет только сервис импорта и замены.
@@ -179,7 +152,6 @@ class Component(NamedModel):
     kind_label = "Компонент"
 
     description = models.TextField("описание", blank=True)
-    tags = models.ManyToManyField(Tag, blank=True, related_name="components", verbose_name="теги")
     model = models.ForeignKey(
         StlModel,
         on_delete=models.PROTECT,
@@ -231,15 +203,8 @@ class Product(NamedModel):
         RECTANGLE = "rectangle", "Прямоугольник"
 
     description = models.TextField("описание", blank=True)
-    tags = models.ManyToManyField(Tag, blank=True, related_name="products", verbose_name="теги")
     model = models.ForeignKey(
-        StlModel, on_delete=models.PROTECT, related_name="products", verbose_name="модель"
-    )
-    technical_group = models.ForeignKey(
-        TechnicalGroup,
-        on_delete=models.PROTECT,
-        related_name="products",
-        verbose_name="техническая группа",
+        StlModel, on_delete=models.PROTECT, related_name="products", verbose_name="модель", null=True, blank=True
     )
     collections = models.ManyToManyField(
         Collection, blank=True, related_name="products", verbose_name="коллекции"

@@ -5,7 +5,7 @@
 {% if facts.warnings %}<ul class="warnings">{% for warning in facts.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
 {% if check %}
 <div class="alert notice">
-  <p>Новый файл заменит «{{ resource.stl_original_name }}» при сохранении. Прежний файл будет удалён, история версий не ведётся.</p>
+  <p>Новый файл заменит «{{ resource.stl_original_name }}». Прежний файл будет удалён, история версий не ведётся.</p>
   {% if usage %}
   <p>Геометрия изменится у всех, кто ссылается на модель:</p>
   <ul>{% for item in usage.dependencies %}<li>{{ item }}</li>{% endfor %}</ul>
@@ -15,6 +15,7 @@
   <p>Файл с таким содержимым уже есть у других моделей:</p>
   <ul>{% for duplicate in facts.duplicates %}<li><a class="link" href="{{ duplicate.get_absolute_url }}">{{ duplicate.name }}</a> · ID {{ duplicate.pk }}</li>{% endfor %}</ul>
   {% endif %}
+  <button type="button" class="danger" data-replace-file disabled>Заменить файл</button>
   <button type="button" class="with-icon" data-keep-file>{% include "library/_icon.html" with icon="cancel" %}Оставить прежний файл</button>
 </div>
 {% endif %}

@@ -1,5 +1,4 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
-import { syncCollections } from "./tile-fields.js";
 import { autosize } from "./autosize.js";
 import { setupPicker } from "./picker.js";
 
@@ -57,7 +56,6 @@ function ready(slot) {
 }
 
 function sync() {
-  syncCollections(details);
   autosize(form);
   // Набору файлов вырез не задаётся.
   if (cutterField) cutterField.hidden = batchMode;
@@ -65,15 +63,15 @@ function sync() {
   for (const field of ownFields) field.disabled = batchMode;
   const save = details.querySelector("#import-save");
   if (save) {
-    // Компонент сохраняется и без основы. Выбранный файл ждёт своего превью.
-    const partReady = cutter && !chosen(part) ? true : ready(part);
+    // Ждём превью только для выбранных файлов.
+    const partReady = !chosen(part) || ready(part);
     const allReady = partReady && (!chosen(cutter) || ready(cutter));
     save.disabled = !allReady;
     details.querySelector("#import-save-hint").hidden = allReady;
   }
 }
 
-// Несколько файлов: общие свойства задаются один раз, файлы уходят на сервер
+// При пакетном импорте файлы уходят на сервер
 // по одному, каждый со своим превью. Сервер отвечает итогом для строки списка.
 let batchMode = false;
 let queue = Promise.resolve();
@@ -115,10 +113,7 @@ tabs?.addEventListener("click", (event) => {
 });
 
 function showStage() {
-  // У изделия и модели окна просмотра нет, пока модель не выбрана. Показать его
-  // нужно до модели: в скрытом окне кадр считается по нулевому размеру.
-  // У компонента оно видно всегда.
-  container.closest(".stage").hidden = !cutter && !chosen(part);
+  container.closest(".stage").hidden = !part.idInput && !chosen(part);
 }
 
 function clearSlot(slot) {
@@ -320,8 +315,7 @@ async function prepareBatch(files, current) {
     const common = [...new FormData(form)].filter(([name]) => !own.includes(name));
     for (const row of rows) row.common = common;
     start.hidden = true;
-    const locked = [part.fileInput, details.querySelector("#batch-fields")];
-    for (const control of locked) control.disabled = true;
+    part.fileInput.disabled = true;
     await Promise.all(rows.map((row) => enqueue(row, false)));
     if (current !== batchGeneration) return;
     part.fileInput.disabled = false;
@@ -339,7 +333,14 @@ form.addEventListener("htmx:beforeRequest", (event) => {
   if (batchMode) event.preventDefault();
 });
 
-// У компонента кнопка «Сохранить» есть с самого начала.
+// Подставляем название изделия один раз после выбора модели, сохраняя ручной ввод.
+document.body.addEventListener("htmx:afterSwap", () => {
+  const source = part.report.querySelector("[data-suggested-name]");
+  if (!source) return;
+  const name = form.querySelector("#import-name");
+  if (!name.value.trim()) name.value = source.dataset.suggestedName;
+  delete source.dataset.suggestedName;
+});
 sync();
 details.addEventListener("change", sync);
 document.body.addEventListener("htmx:afterSwap", sync);

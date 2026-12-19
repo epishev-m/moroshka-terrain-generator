@@ -1,7 +1,8 @@
 from pathlib import PurePath
+from urllib.parse import urlencode
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Count, Prefetch
+from django.db.models import Count, OuterRef
 from django.http import (
     FileResponse,
     Http404,
@@ -12,12 +13,14 @@ from django.http import (
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import patch_vary_headers
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 import geometry
 
 from . import services
-from .models import CatalogType, Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup
+from .models import CatalogType, Collection, Component, Product, StlModel, TechnicalGroup
+from .models import normalize_name
 from .services import DuplicateSTL, LibraryError, ModelSource
 
 NO_COLLECTION = "none"
@@ -25,15 +28,13 @@ NO_COLLECTION = "none"
 ADMIN_SECTIONS = [
     ("library:admin_groups", "Группы"),
     ("library:admin_collections", "Коллекции"),
-    ("library:admin_tags", "Теги"),
-    ("library:admin_users", "Пользователи"),
 ]
 
 # Связанные записи, которые нужны карточкам выдачи и окну карточки.
 RELATED = {
-    CatalogType.PRODUCTS: (("model", "technical_group"), ("tags__group", "collections")),
-    CatalogType.MODELS: ((), ("tags__group",)),
-    CatalogType.COMPONENTS: (("model", "cutter"), ("tags__group",)),
+    CatalogType.PRODUCTS: (("model",), ("collections",)),
+    CatalogType.MODELS: ((), ()),
+    CatalogType.COMPONENTS: (("model", "cutter"), ()),
 }
 
 
@@ -69,8 +70,7 @@ def _with_related(queryset, catalog_type):
 def _catalog_context(request, chosen_type, params):
     """Список ресурсов одного типа с поиском и отметками фильтров из params."""
     query = params.get("q", "").strip()
-    tag_ids = _ids(params.getlist("tag"))
-    # Группы и коллекции относятся к изделиям: на других вкладках их нет ни в панели, ни в запросе.
+    # Группы и коллекции относятся к изделиям: на других вкладках фильтры отключены.
     product_filters = chosen_type == CatalogType.PRODUCTS
     group_ids = _ids(params.getlist("group")) if product_filters else []
     collection_ids = _ids(params.getlist("collection")) if product_filters else []
@@ -82,7 +82,6 @@ def _catalog_context(request, chosen_type, params):
         technical_group_ids=group_ids,
         collection_ids=collection_ids,
         without_collection=without_collection,
-        tag_ids=tag_ids,
     )
     return {
         **_catalog_nav(chosen_type),
@@ -94,14 +93,12 @@ def _catalog_context(request, chosen_type, params):
         "product_filters": product_filters,
         "chosen_groups": set(group_ids),
         "chosen_collections": set(collection_ids),
-        "chosen_tags": set(tag_ids),
         "without_collection": without_collection,
         "counts": {
             "group": len(group_ids),
             "collection": len(collection_ids) + without_collection,
-            "tag": len(tag_ids),
         },
-        "filtered": bool(query or group_ids or tag_ids or collection_ids or without_collection),
+        "filtered": bool(query or group_ids or collection_ids or without_collection),
     }
 
 
@@ -109,7 +106,6 @@ def _filter_lists():
     return {
         "groups": TechnicalGroup.objects.prefetch_related("collections"),
         "collections": Collection.objects.select_related("technical_group"),
-        "tag_groups": TagGroup.objects.prefetch_related("tags"),
     }
 
 
@@ -134,11 +130,10 @@ def catalog(request):
 
 
 def model_picker(request):
-    """Список моделей для окна выбора: поиск и теги вкладки «Модели»."""
+    """Список моделей для окна выбора: поиск вкладки «Модели»."""
     query = request.GET.get("q", "").strip()
-    tag_ids = _ids(request.GET.getlist("tag"))
-    models = services.find_resources(CatalogType.MODELS, query=query, tag_ids=tag_ids)
-    context = {"models": models, "filtered": bool(query or tag_ids)}
+    models = services.find_resources(CatalogType.MODELS, query=query)
+    context = {"models": models, "filtered": bool(query)}
     return render(request, "library/_picker_results.html", context)
 
 
@@ -223,16 +218,13 @@ def _import_details(request, catalog_type, part=None, cutter=None, error=None, n
         # На вкладке «Модели» дубликат открывают, изделию и компоненту его можно назначить.
         "use_existing": catalog_type != CatalogType.MODELS,
     }
-    # Свойства компонента видны и без модели: окно открывается сразу целиком.
-    if part or catalog_type == CatalogType.COMPONENTS:
+    # Свойства изделия и компонента видны и без модели.
+    if part or catalog_type != CatalogType.MODELS:
         context.update(
+            suggested_name=name,
             name=post.get("name", "") if name is None else name,
             model_name=post.get("model_name", "") if name is None else name,
             cutter_name=post.get("cutter_model_name", "") if cutter_name is None else cutter_name,
-            tag_groups=TagGroup.objects.prefetch_related("tags"),
-            groups=TechnicalGroup.objects.prefetch_related("collections"),
-            chosen_tags=set(post.getlist("tags")),
-            chosen_collections=set(post.getlist("collections")),
         )
     return render(request, "library/_import_details.html", context)
 
@@ -240,7 +232,7 @@ def _import_details(request, catalog_type, part=None, cutter=None, error=None, n
 def _import_sources(request, catalog_type, found):
     """Источники модели и выреза из формы импорта. Уже разобранное копится в found для показа при отказе.
 
-    Модель обязательна изделию и модели. Компонент можно создать без основы и без выреза.
+    Только при импорте самой модели обязателен файл STL.
     """
     found["source"] = _source(request)
     found["part"] = _source_facts(found["source"])
@@ -249,8 +241,6 @@ def _import_sources(request, catalog_type, found):
     if catalog_type == CatalogType.COMPONENTS:
         found["cutter_source"] = _source(request, "cutter", services.CUTTER_LABEL)
         found["cutter"] = _source_facts(found["cutter_source"])
-    if found["part"] is None and catalog_type != CatalogType.COMPONENTS:
-        raise LibraryError("Укажите модель: загрузите файл STL или выберите модель из каталога.")
 
 
 @require_POST
@@ -278,7 +268,7 @@ def resource_import_check(request):
 
 def _create(request, catalog_type, source, cutter_source, name):
     post = request.POST
-    common = dict(name=name, description=post.get("description", ""), tag_ids=post.getlist("tags"))
+    common = dict(name=name, description=post.get("description", ""))
     if catalog_type == CatalogType.MODELS:
         return services.import_model(
             source.check,
@@ -290,7 +280,6 @@ def _create(request, catalog_type, source, cutter_source, name):
     if catalog_type == CatalogType.PRODUCTS:
         return services.create_product(
             source=source,
-            technical_group_id=post.get("technical_group_id"),
             collection_ids=post.getlist("collections"),
             **common,
         )
@@ -322,14 +311,12 @@ def resource_import(request):
 
 
 def resource_import_batch(request):
-    """Общие свойства для нескольких файлов. Сами файлы браузер отправляет по одному."""
+    """Список файлов для пакетного импорта. Сами файлы браузер отправляет по одному."""
     chosen_type = request.GET.get("type", "")
     if chosen_type not in CatalogType.values:
         raise Http404("Неизвестный тип ресурса.")
     context = {
         "chosen_type": chosen_type,
-        "tag_groups": TagGroup.objects.prefetch_related("tags"),
-        "groups": TechnicalGroup.objects.prefetch_related("collections"),
     }
     return render(request, "library/_import_batch.html", context)
 
@@ -341,7 +328,7 @@ def resource_import_item(request):
     Файл становится моделью, на вкладках изделий и компонентов — ещё и ресурсом со ссылкой на неё.
     """
     catalog_type = _posted_type(request)
-    context = {}
+    context = {"chosen_type": catalog_type}
     source = None
     try:
         source = _source(request)
@@ -363,7 +350,6 @@ def _edit_fields(resource, post=None):
         return {
             "name": post.get("name", ""),
             "values": post,
-            "chosen_tags": set(post.getlist("tags")),
             "chosen_collections": set(post.getlist("collections")),
         }
     product = resource.catalog_type == CatalogType.PRODUCTS
@@ -371,13 +357,17 @@ def _edit_fields(resource, post=None):
         "name": resource.name,
         "values": {
             "description": resource.description,
-            "technical_group_id": str(resource.technical_group_id) if product else "",
         },
-        "chosen_tags": {str(tag.pk) for tag in resource.tags.all()},
         "chosen_collections": (
             {str(collection.pk) for collection in resource.collections.all()} if product else set()
         ),
     }
+
+
+def _local_path(value):
+    if value and value.startswith("/") and url_has_allowed_host_and_scheme(value, allowed_hosts=set()):
+        return value
+    return ""
 
 
 def _card(request, resource, shown, draft=None, **context):
@@ -387,19 +377,32 @@ def _card(request, resource, shown, draft=None, **context):
         **_catalog_context(request, resource.catalog_type, QueryDict()),
         **_filter_lists(),
         "resource": resource,
+        "back_url": _local_path(request.GET.get("back")),
         # Модель в окне просмотра: сама модель, модель изделия или деталь компонента.
         "shown": shown,
-        # Поля окна лежат отдельно: у фильтров списка свои отметки тегов и коллекций.
+        # Поля окна лежат отдельно: у фильтров списка свои отметки коллекций.
         "form": _edit_fields(resource, draft),
         **context,
     }
     return render(request, "library/catalog.html", context)
 
 
+def _autosave_response(error=None):
+    if error:
+        return HttpResponse(error.message, status=422, content_type="text/plain")
+    return HttpResponse(status=204)
+
+
 def _after_save(request, resource):
+    if request.headers.get("X-Autosave") and request.POST.get("action") == "update":
+        return _autosave_response()
+    if destination := _local_path(request.POST.get("next")):
+        return redirect(destination)
+    back = _local_path(request.GET.get("back"))
     if request.POST.get("then") == "close":
-        # Сохранение по вопросу при закрытии окна: дальше список, а не карточка.
-        return redirect(_list_url(resource.catalog_type))
+        return redirect(back or _list_url(resource.catalog_type))
+    if back:
+        return redirect(resource.get_absolute_url() + "?" + urlencode({"back": back}))
     return redirect(resource.get_absolute_url())
 
 
@@ -407,7 +410,6 @@ def _properties(post):
     return dict(
         name=post.get("name"),
         description=post.get("description", ""),
-        tag_ids=post.getlist("tags"),
     )
 
 
@@ -419,8 +421,13 @@ def model_detail(request, pk):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action == "unlink_component":
-            services.unlink_model_from_component(model.pk, post.get("component_id"))
+        if action == "unlink_product":
+            services.unlink_model_from_product(model.pk, post.get("product_id"))
+            return redirect(model.get_absolute_url())
+        if action in ("unlink_component", "unlink_component_cutter"):
+            services.unlink_model_from_component(
+                model.pk, post.get("component_id"), cutter=action == "unlink_component_cutter"
+            )
             return redirect(model.get_absolute_url())
         if action not in ("update", "delete"):
             return HttpResponseBadRequest("Неизвестное действие.")
@@ -447,6 +454,8 @@ def model_detail(request, pk):
             if action == "delete":
                 mode = "delete"
             else:
+                if request.headers.get("X-Autosave"):
+                    return _autosave_response(failure)
                 mode, draft, error = "", post, failure
         else:
             return _after_save(request, model)
@@ -506,8 +515,7 @@ def link_check(request):
 def _linked_detail(request, pk, catalog_type):
     """Карточка изделия или компонента: свои свойства и блоки моделей, на которые ресурс ссылается.
 
-    Модель меняют выбором из каталога или загрузкой файла, деталь и вырез компонента можно отвязать.
-    Отвязать модель изделия нельзя: такого действия нет.
+    Модель меняют выбором из каталога или загрузкой файла, связь можно снять.
     """
     is_component = catalog_type == CatalogType.COMPONENTS
     entity = Component if is_component else Product
@@ -517,7 +525,7 @@ def _linked_detail(request, pk, catalog_type):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete", "set_link") + (("remove_model", "remove_cutter") if is_component else ()):
+        if action not in ("update", "delete", "set_link", "remove_model") + (("remove_cutter",) if is_component else ()):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
@@ -533,7 +541,12 @@ def _linked_detail(request, pk, catalog_type):
                 else:
                     services.set_product_model(pk, source)
             elif action == "remove_model":
-                services.remove_component_model(pk)
+                if is_component:
+                    services.remove_component_model(pk)
+                elif model_id := _int(post.get("model_id")):
+                    services.unlink_model_from_product(model_id, pk)
+                else:
+                    return HttpResponseBadRequest("Не указана модель.")
             elif action == "remove_cutter":
                 services.remove_component_cutter(pk)
             elif is_component:
@@ -541,7 +554,6 @@ def _linked_detail(request, pk, catalog_type):
             else:
                 services.update_product(
                     pk,
-                    technical_group_id=post.get("technical_group_id"),
                     collection_ids=post.getlist("collections"),
                     **_properties(post),
                 )
@@ -550,6 +562,8 @@ def _linked_detail(request, pk, catalog_type):
         except LibraryError as failure:
             mode = ""
             if action == "update":
+                if request.headers.get("X-Autosave"):
+                    return _autosave_response(failure)
                 draft, error = post, failure
             else:
                 link_error = failure
@@ -618,10 +632,14 @@ def _admin(request, title, body, load, actions=None):
     форма открывается снова с введёнными значениями и текстом ошибки.
 
     actions: имя действия → (функция от POST и id записи, режим формы при отказе).
-    load: функция от mode и mode_id, возвращает данные для шаблона.
+    load: функция от mode, mode_id и строки поиска, возвращает данные для шаблона.
     HTMX получает только тело страницы, обычный запрос — страницу целиком.
     """
     htmx = request.headers.get("HX-Request") == "true"
+    query = request.GET.get("q", "").strip()
+    search = urlencode({"q": query}) if query else ""
+    list_url = request.path + ("?" + search if search else "")
+    back = _local_path(request.GET.get("back"))
     mode_id = _int(request.GET.get("id"))
     mode = request.GET.get("mode", "")
     # Форма создания открывается без записи, остальные состояния относятся к записи.
@@ -638,22 +656,45 @@ def _admin(request, title, body, load, actions=None):
         except ObjectDoesNotExist:
             raise Http404("Запись не найдена.") from None
         except LibraryError as failure:
+            if request.headers.get("X-Autosave"):
+                return _autosave_response(failure)
             mode, draft, error = error_mode, request.POST, failure
         else:
+            if request.headers.get("X-Autosave"):
+                return _autosave_response()
+            destination = _local_path(request.POST.get("next")) or back
+            if destination and request.POST.get("action") in ("update", "delete"):
+                if htmx:
+                    return HttpResponse(headers={"HX-Redirect": redirect(destination).url})
+                return redirect(destination)
             if not htmx:
-                return redirect(request.path)
+                return redirect(list_url)
+    unlink = request.method == "POST" and request.POST.get("action") == "unlink_collection"
+    if unlink:
+        mode = "view"
+        draft = request.POST if "name" in request.POST else None
     context = {
         "sections": ADMIN_SECTIONS,
         "title": title,
         "crumb": "Настройки",
         "body": body,
+        "query": query,
+        "list_url": list_url,
+        "back_url": back,
+        "search_suffix": "&" + search if search else "",
         "mode": mode,
         "mode_id": mode_id,
         "draft": draft,
         "error": error,
-        **load(mode, mode_id),
+        **load(mode, mode_id, normalize_name(query)),
     }
-    return render(request, body if htmx else "library/admin_page.html", context)
+    if unlink and draft and (record := context["record"]):
+        if draft.get("name") == record.name and draft.get("description") == record.description:
+            context["draft"] = None
+    response = render(request, body if htmx else "library/admin_page.html", context)
+    if htmx and request.method == "POST":
+        response["HX-Push-Url"] = "false" if error or unlink else list_url
+    return response
 
 
 def admin_home(request):
@@ -665,18 +706,40 @@ def admin_home(request):
     return render(request, "library/admin_home.html", context)
 
 
+def _with_cover(entries):
+    # Одно изделие с превью на каждую группу или коллекцию.
+    relation = "collections__technical_group" if entries.model is TechnicalGroup else "collections"
+    cover = (
+        Product.objects.filter(model__isnull=False, **{relation: OuterRef("pk")})
+        .exclude(model__preview="")
+        .order_by("name_normalized", "pk")
+        .values("model_id")[:1]
+    )
+    entries = list(entries.annotate(cover_id=cover))
+    covers = StlModel.objects.in_bulk({entry.cover_id for entry in entries if entry.cover_id})
+    for entry in entries:
+        entry.cover = covers.get(entry.cover_id)
+    return entries
+
+
 def admin_groups(request):
-    def load(mode, mode_id):
+    def load(mode, mode_id, query):
         groups = TechnicalGroup.objects.annotate(
             collection_count=Count("collections", distinct=True),
-            product_count=Count("products", distinct=True),
+            product_count=Count("collections__products", distinct=True),
         )
         related = []
         record = None
         if mode in ("view", "edit", "delete"):
             record = groups.filter(pk=mode_id).first()
             related = services.technical_group_dependencies(mode_id)
-        return {"groups": groups, "record": record, "related": related}
+        groups = groups.filter(name_normalized__contains=query)
+        return {
+            "groups": _with_cover(groups),
+            "record": record,
+            "related": related,
+            "linked_collections": record.collections.all() if record else [],
+        }
 
     actions = {
         "create": (
@@ -691,13 +754,17 @@ def admin_groups(request):
             ),
             "edit",
         ),
+        "unlink_collection": (
+            lambda post, pk: services.unlink_collection(pk, post.get("collection_id")),
+            "view",
+        ),
         "delete": (lambda post, pk: services.delete_technical_group(pk), "delete"),
     }
     return _admin(request, "Группы", "library/_admin_groups.html", load, actions)
 
 
 def admin_collections(request):
-    def load(mode, mode_id):
+    def load(mode, mode_id, query):
         collections = Collection.objects.select_related("technical_group").annotate(
             product_count=Count("products")
         )
@@ -707,7 +774,7 @@ def admin_collections(request):
             record = collections.filter(pk=mode_id).first()
             related = [f"Изделие «{product.name}»" for product in Product.objects.filter(collections=mode_id)]
         return {
-            "collections": collections,
+            "collections": _with_cover(collections.filter(name_normalized__contains=query)),
             "record": record,
             "groups": TechnicalGroup.objects.all(),
             "related": related,
@@ -726,42 +793,10 @@ def admin_collections(request):
             ),
             "edit",
         ),
+        "unlink_collection": (
+            lambda post, pk: services.unlink_collection(_int(post.get("group_id")), pk),
+            "view",
+        ),
         "delete": (lambda post, pk: services.delete_collection(pk), "delete"),
     }
     return _admin(request, "Коллекции", "library/_admin_collections.html", load, actions)
-
-
-def admin_tags(request):
-    def load(mode, mode_id):
-        # Теги у модели, компонента и изделия свои: связанные ресурсы считаются по всем трём.
-        tags = Tag.objects.annotate(
-            resource_count=Count("products", distinct=True)
-            + Count("stl_models", distinct=True)
-            + Count("components", distinct=True)
-        )
-        related = services.tag_usage(mode_id) if mode == "view_tag" else []
-        return {
-            "tag_groups": TagGroup.objects.prefetch_related(Prefetch("tags", queryset=tags)),
-            "related": related,
-        }
-
-    actions = {
-        "create_group": (lambda post, pk: services.create_tag_group(post.get("name")), "create_group"),
-        "update_group": (
-            lambda post, pk: services.rename_tag_group(pk, post.get("name")),
-            "edit_group",
-        ),
-        "delete_group": (lambda post, pk: services.delete_tag_group(pk), "delete_group"),
-        # У нового тега id — это группа, в которую его добавляют.
-        "create_tag": (lambda post, pk: services.create_tag(post.get("name"), pk), "create_tag"),
-        "update_tag": (
-            lambda post, pk: services.update_tag(pk, post.get("name"), post.get("group_id")),
-            "edit_tag",
-        ),
-        "delete_tag": (lambda post, pk: services.delete_tag(pk), "delete_tag"),
-    }
-    return _admin(request, "Теги", "library/_admin_tags.html", load, actions)
-
-
-def admin_users(request):
-    return _admin(request, "Пользователи", "library/_admin_users.html", lambda mode, mode_id: {})

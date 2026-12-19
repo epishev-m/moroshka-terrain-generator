@@ -1,8 +1,8 @@
 {% for model in models %}
 <button type="button" class="picked" data-pick-model="{{ model.pk }}" data-model-url="{{ model.viewer_url }}">
   <span class="art">{% if model.preview %}<img src="{{ model.preview_url }}" alt="" loading="lazy">{% endif %}</span>
-  <span><b>{{ model.name }}</b><small>ID {{ model.pk }} · {{ model.stl_original_name }}</small></span>
+  <span><b>{{ model.name }}</b><small>{% if not request.GET.product_import %}ID {{ model.pk }} · {% endif %}{{ model.stl_original_name }}</small></span>
 </button>
 {% empty %}
-<p class="muted">{% if filtered %}Под поиск и теги не подходит ни одна модель.{% else %}Моделей в каталоге пока нет.{% endif %}</p>
+<p class="muted">{% if filtered %}Под условия поиска не подходит ни одна модель.{% else %}Моделей в каталоге пока нет.{% endif %}</p>
 {% endfor %}

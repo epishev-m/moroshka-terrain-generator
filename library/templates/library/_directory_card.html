@@ -1,0 +1,25 @@
+<a class="card" href="?mode=view&amp;id={{ entry.id }}{{ search_suffix }}">
+  <div class="art">
+    {% if entry.cover %}
+    <img src="{{ entry.cover.preview_url }}" alt="" loading="lazy">
+    {% else %}
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      {% if kind == "group" %}
+      <path d="M6 8H42V20H6Z M6 28H42V40H6Z M14 14H14.1 M14 34H14.1"/>
+      {% else %}
+      <path d="M6 14H42V42H6Z M10 8H38 M14 22H34 M14 30H28"/>
+      {% endif %}
+    </svg>
+    {% endif %}
+  </div>
+  <div class="info">
+    <small>{% if kind == "group" %}Группа{% else %}Коллекция{% endif %}</small>
+    <b>{{ entry.name }}</b>
+    {% if kind == "group" %}
+    <span class="chip">Коллекций: {{ entry.collection_count }}</span>
+    {% else %}
+    <span class="chip">{% if entry.technical_group_id %}Группа: {{ entry.technical_group.name }}{% else %}Без группы{% endif %}</span>
+    {% endif %}
+    <span class="chip">Изделий: {{ entry.product_count }}</span>
+  </div>
+</a>

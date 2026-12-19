@@ -31,8 +31,6 @@ class CardCase(MediaCase):
         fields = dict(
             name=product.name,
             description=product.description,
-            tag_ids=[tag.pk for tag in product.tags.all()],
-            technical_group_id=product.technical_group_id,
             collection_ids=[collection.pk for collection in product.collections.all()],
         )
         return services.update_product(product.pk, **{**fields, **changes})
@@ -51,13 +49,11 @@ class UpdateProductTests(CardCase):
     def test_properties_change_without_touching_the_model(self):
         product = self.product()
         before = self.snapshot(product.model)
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
 
         self.update(
             product,
             name="  Каменная   кладка ",
             description=" Сырой камень ",
-            tag_ids=[tag.pk],
             collection_ids=[self.catacombs.pk, self.crypt.pk],
         )
 
@@ -65,34 +61,16 @@ class UpdateProductTests(CardCase):
         self.assertEqual((product.name, product.description), ("Каменная кладка", "Сырой камень"))
         self.assertEqual(product.name_normalized, "каменная кладка")
         self.assertEqual(set(product.collections.all()), {self.catacombs, self.crypt})
-        self.assertEqual(list(product.tags.all()), [tag])
         self.assertEqual(self.snapshot(product.model), before)
         self.assertEqual(product.model.name, "Плита")
 
-    def test_group_change_is_blocked_while_product_is_in_a_collection(self):
-        """Сценарий: исключить изделие из одной из двух коллекций и сменить группу."""
-        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
-        self.update(product, collection_ids=[self.crypt.pk])
-
-        for collection_ids in ([self.crypt.pk], []):
-            with self.subTest(collection_ids), self.assertRaises(LibraryError):
-                self.update(product, technical_group_id=self.compact.pk, collection_ids=collection_ids)
-
-        product.refresh_from_db()
-        self.assertEqual(product.technical_group, self.standard)
-        self.assertEqual(list(product.collections.all()), [self.crypt])
-
-    def test_product_without_collections_moves_to_another_group(self):
-        """Сценарий: исключить изделие из последней коллекции и сменить группу."""
-        product = self.product(collection_ids=[self.crypt.pk])
+    def test_group_filter_follows_collections(self):
+        product = self.product(collection_ids=[self.crypt.pk, self.catacombs.pk])
+        def matches():
+            return list(services.find_resources("products", technical_group_ids=[self.standard.pk]))
+        self.assertEqual(matches(), [product])
         self.update(product, collection_ids=[])
-
-        self.update(product, technical_group_id=self.compact.pk)
-
-        found = services.find_resources(
-            "products", technical_group_ids=[self.compact.pk], without_collection=True
-        )
-        self.assertEqual([p.pk for p in found], [product.pk])
+        self.assertEqual(matches(), [])
 
     def test_leaving_one_of_two_collections_keeps_the_same_product_in_the_other(self):
         """Сценарий: добавить изделие в две коллекции своей группы, убрать из первой."""
@@ -104,38 +82,32 @@ class UpdateProductTests(CardCase):
         self.assertFalse(self.catacombs.products.exists())
         self.assertEqual(Product.objects.count(), 1)
 
-    def test_collection_of_another_group_cannot_be_assigned(self):
-        """Сценарий: назначить изделию коллекцию другой группы."""
-        foreign = services.create_collection("Станция", self.compact.pk)
-        product = self.product(collection_ids=[self.catacombs.pk])
-
-        with self.assertRaises(LibraryError):
-            self.update(product, collection_ids=[self.catacombs.pk, foreign.pk])
-
-        self.assertEqual(list(product.collections.all()), [self.catacombs])
+    def test_update_accepts_collections_of_other_groups(self):
+        other = services.create_collection("Орбита", self.compact.pk)
+        product = self.product()
+        self.update(product, collection_ids=[self.catacombs.pk, other.pk])
+        self.assertCountEqual(product.collections.all(), [self.catacombs, other])
 
     def test_invalid_input_changes_nothing(self):
         product = self.product(name="Плита")
-        for changes in ({"name": "  "}, {"tag_ids": [999]}, {"technical_group_id": ""}, {"collection_ids": ["x"]}):
+        for changes in ({"name": "  "}, {"collection_ids": ["x"]}):
             with self.subTest(changes), self.assertRaises(LibraryError):
                 self.update(product, **changes)
         product.refresh_from_db()
         self.assertEqual(product.name, "Плита")
 
     def test_model_properties_are_its_own(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         product = self.product()
-        services.update_model(product.model_id, name="Пол, файл", description="STL", tag_ids=[tag.pk])
+        services.update_model(product.model_id, name="Пол, файл", description="STL")
         product.refresh_from_db()
-        self.assertEqual((product.name, product.description, product.tags.count()), ("Плита", "", 0))
+        self.assertEqual((product.name, product.description), ("Плита", ""))
         self.assertEqual(product.model.name, "Пол, файл")
 
 
 class ProductModelTests(CardCase):
     def test_model_is_changed_from_catalog_and_then_by_upload(self):
         """Сценарий: в карточке изделия выбрать другую модель, затем загрузить новый файл."""
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        product = self.product(collection_ids=[self.catacombs.pk], tag_ids=[tag.pk], name="Кладка")
+        product = self.product(collection_ids=[self.catacombs.pk], name="Кладка")
         first = product.model
         other = self.import_model(NEW_STL, name="Другой пол")
 
@@ -150,9 +122,7 @@ class ProductModelTests(CardCase):
         self.assertEqual((third.name, third.stl_original_name, third.description), ("Кладка", "new.stl", ""))
 
         self.assertEqual(Product.objects.get().pk, product.pk)
-        self.assertEqual(product.technical_group, self.standard)
         self.assertEqual(list(product.collections.all()), [self.catacombs])
-        self.assertEqual(list(product.tags.all()), [tag])
         self.assertEqual(set(StlModel.objects.all()), {first, other, third})
         self.assertEqual(len(self.stored_files()), 6)
 
@@ -190,8 +160,7 @@ class ReplaceSTLTests(CardCase):
     def test_replacement_keeps_identity_links_and_refreshes_derived_data(self):
         """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и компонент."""
         model, product, component = self.linked()
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        services.update_model(model.pk, name="Общая", description="Описание", tag_ids=[tag.pk])
+        services.update_model(model.pk, name="Общая", description="Описание")
         old_files = self.stored_files()
         self.assertEqual(
             services.model_usage(model.pk).dependencies, ["Изделие «Плита»", "Компонент «Люк»"]
@@ -209,7 +178,6 @@ class ReplaceSTLTests(CardCase):
         np.testing.assert_allclose(model.size_mm, (30, 20, 4), atol=1e-4)
         self.assertEqual(model.stl_original_name, "new.stl")
         self.assertEqual((model.name, model.description), ("Общая", "Описание"))
-        self.assertEqual(list(model.tags.all()), [tag])
         self.assertEqual(set(product.collections.all()), {self.catacombs, self.crypt})
         self.assertEqual(len(self.stored_files()), 2)
         self.assertFalse(set(self.stored_files()) & set(old_files))
@@ -277,15 +245,13 @@ class DeleteTests(CardCase):
         self.assertEqual(sorted(self.stored_files()), sorted([other.stl.name[4:], other.preview.name[9:]]))
 
     def test_deleting_product_removes_only_its_links(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk], tag_ids=[tag.pk])
+        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
         model = product.model
 
         services.delete_product(product.pk)
 
         self.assertFalse(Product.objects.exists())
         self.assertFalse(self.catacombs.products.exists())
-        self.assertFalse(tag.products.exists())
         self.assertEqual(StlModel.objects.get(), model)
         self.assertEqual(len(self.stored_files()), 2)
 
@@ -301,8 +267,7 @@ class DeleteTests(CardCase):
 
 class ProductCardTests(CardCase):
     def test_card_is_a_window_over_the_list_of_its_type(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        product = self.product(name="Каменная кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk])
+        product = self.product(name="Каменная кладка", collection_ids=[self.crypt.pk])
         model = product.model
         card = self.card(product)
 
@@ -315,24 +280,63 @@ class ProductCardTests(CardCase):
         self.assertNotContains(card, "import.js")
         self.assertNotContains(card, 'id="import-dialog"')
         self.assertContains(card, 'value="Каменная кладка"')
-        self.assertContains(card, f'<option value="{self.standard.pk}" selected>')
+        self.assertNotContains(card, "technical_group_id")
         self.assertContains(card, f'name="collections" value="{self.crypt.pk}" checked')
-        self.assertContains(card, f'name="tags" value="{tag.pk}" checked')
-        # Блок «Модель»: данные модели, ссылка на её карточку, смена выбором и загрузкой.
-        self.assertContains(card, f'<a class="link" href="{model.get_absolute_url()}">Каменная кладка</a> · ID {model.pk}')
-        self.assertContains(card, "floor.stl")
+        self.assertContains(card, 'data-confirm="collection-picker"')
+        for collection in (self.crypt, self.catacombs):
+            self.assertContains(card, f'data-remove-collection="{collection.name}" data-confirm="unlink-collection-dialog"')
+        unlink = card.content.decode().split('<dialog id="unlink-collection-dialog"', 1)[1].split("</dialog>", 1)[0]
+        self.assertIn("data-confirm-removal", unlink)
+        self.assertIn("data-close autofocus", unlink)
+        self.assertContains(card, '<summary><h3 class="caption">Коллекции</h3></summary>')
+        self.assertContains(card, f'?mode=view&amp;id={self.crypt.pk}"')
+        self.assertContains(card, 'aria-label="Поиск коллекции по названию"')
+        self.assertContains(card, f'data-pick-collection="{self.catacombs.pk}"')
+        picker = card.content.decode().split('<dialog id="collection-picker"', 1)[1].split("</dialog>", 1)[0]
+        self.assertNotIn('type="checkbox"', picker)
+        self.assertNotContains(card, f'<option value="{self.catacombs.pk}">Катакомбы')
+        self.assertContains(card, '<dd class="file-row">Каменная кладка')
+        self.assertContains(card, f'href="{model.get_absolute_url()}" title="Открыть карточку модели"')
+        self.assertContains(card, 'data-confirm="unlink-model-dialog"')
+        self.assertContains(card, 'id="unlink-model-dialog"')
+        self.assertNotContains(card, "floor.stl")
         self.assertContains(card, "49,8 × 49,8 × 5 мм")
         self.assertContains(card, f'data-model="{model.viewer_url}"')
         self.assertContains(card, 'data-pick-open="model"')
-        self.assertContains(card, 'data-upload-slot="model"')
+        self.assertNotContains(card, 'data-upload-slot="model"')
         self.assertContains(card, 'id="picker-dialog"')
         self.assertContains(card, 'id="link-dialog"')
         for text in ("remove_cutter", 'data-pick-open="cutter"', "size_", 'id="resource-stl"'):
             self.assertNotContains(card, text)
 
+    def test_open_collection_after_successful_save_only(self):
+        product = self.product(collection_ids=[self.crypt.pk])
+        target = reverse("library:admin_collections") + f"?mode=view&id={self.crypt.pk}&back={product.get_absolute_url()}"
+        fields = dict(next=target, collections=[self.crypt.pk])
+        self.assertContains(self.post(product, "update", name="", **fields), 'id="resource-dialog"')
+        self.assertRedirects(self.post(product, "update", name="Пол", **fields), target)
+        card = self.client.get(target)
+        self.assertContains(card, f'data-record-close href="{product.get_absolute_url()}" hx-boost="false"')
+        self.assertNotContains(card, 'target="_blank"')
+        external = self.post(product, "update", name="Пол", next="//example.org/")
+        self.assertRedirects(external, product.get_absolute_url())
+
+    def test_empty_collection_list_is_hidden_but_picker_is_available(self):
+        card = self.card(self.product())
+        self.assertContains(card, 'id="product-collections" open hidden')
+        self.assertContains(card, 'data-confirm="collection-picker">')
+
+    def test_collection_picker_available_without_any_collections(self):
+        from library.models import Collection
+
+        Collection.objects.all().delete()
+        card = self.card(self.product())
+        self.assertContains(card, 'data-confirm="collection-picker">')
+        self.assertContains(card, '<dialog id="collection-picker"')
+
     def test_update_saves_and_returns_to_the_card_or_to_the_list(self):
         product = self.product()
-        fields = dict(name="Новое имя", technical_group_id=self.standard.pk, collections=[self.crypt.pk])
+        fields = dict(name="Новое имя", collections=[self.crypt.pk])
         response = self.post(product, "update", description="Текст", **fields)
         self.assertRedirects(response, product.get_absolute_url())
         product.refresh_from_db()
@@ -343,18 +347,27 @@ class ProductCardTests(CardCase):
         closing = self.post(product, "update", then="close", **fields)
         self.assertRedirects(closing, reverse("library:catalog") + "?type=products")
 
-    def test_blocked_group_change_reopens_the_form_with_reason_and_entered_values(self):
-        product = self.product(collection_ids=[self.crypt.pk])
-        response = self.post(
-            product, "update", name="Черновик имени", technical_group_id=self.compact.pk,
-            collections=[self.crypt.pk],
-        )
-        self.assertContains(response, "нельзя сменить")
-        self.assertContains(response, 'value="Черновик имени"')
-        self.assertContains(response, f'<option value="{self.compact.pk}" selected>')
-        self.assertContains(response, 'id="resource-save-row">')
+    def test_autosave_product_properties_and_collections(self):
+        product = self.product()
+        self.assertNotContains(self.card(product), "Сохранить")
+        fields = {"action": "update", "name": "Пол", "collections": [self.crypt.pk]}
+        headers = {"X-Autosave": "1"}
+        url = product.get_absolute_url()
+        self.assertEqual(self.client.post(url, fields, headers=headers).status_code, 204)
+        fields["collections"] = [999]
+        fields["name"] = "Черновик"
+        self.assertEqual(self.client.post(url, fields, headers=headers).status_code, 422)
         product.refresh_from_db()
-        self.assertEqual(product.technical_group, self.standard)
+        self.assertEqual(product.name, "Пол")
+        self.assertEqual(product.collections.get(), self.crypt)
+
+    def test_missing_collection_keeps_draft(self):
+        product = self.product(collection_ids=[self.crypt.pk])
+        response = self.post(product, "update", name="Черновик имени", collections=[999])
+        self.assertContains(response, "Выбранная коллекция не найдена")
+        self.assertContains(response, 'value="Черновик имени"')
+        self.assertContains(response, 'data-autosave')
+        self.assertEqual(product.collections.get(), self.crypt)
 
     def test_model_is_changed_from_catalog_and_by_upload(self):
         """Сценарий: в карточке изделия выбрать другую модель из каталога, затем загрузить файл."""
@@ -433,6 +446,15 @@ class ProductCardTests(CardCase):
         self.assertEqual(StlModel.objects.get(), model)
         self.assertNotContains(self.card(model), "Использование")
 
+    def test_unlink_from_product_card(self):
+        product = self.product()
+        model = product.model
+        self.assertRedirects(self.post(product, "remove_model", model_id=model.pk), product.get_absolute_url())
+        product.refresh_from_db()
+        self.assertIsNone(product.model_id)
+        self.assertContains(self.card(product), "Модели нет.")
+        self.assertEqual(self.card(model).status_code, 200)
+
     def test_unknown_action_and_missing_product(self):
         product = self.product()
         for action in ("explode", "remove_cutter", "remove_model"):
@@ -455,10 +477,9 @@ class ModelCardTests(CardCase):
         )
 
     def test_card_edits_properties_and_lists_usage(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         model = self.import_model(name="Пол", stl_name="floor.stl")
         product = self.product(model, name="Кладка")
-        part_of = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
+        part_of = services.create_component(source=ModelSource(model_id=model.pk), name="Люк", description="Стальной")
         other = self.import_model(NEW_STL, name="Деталь")
         cutter_of = services.create_component(
             source=ModelSource(model_id=other.pk), cutter_source=ModelSource(model_id=model.pk), name="Рамка"
@@ -468,30 +489,61 @@ class ModelCardTests(CardCase):
         self.assertContains(card, '<h2 id="resource-title">Модель</h2>')
         self.assertContains(card, 'id="resource-stl"')
         self.assertContains(card, reverse("library:model_download", args=[model.pk]))
-        self.assertContains(card, '<h3 class="caption">Использование</h3>')
-        self.assertContains(card, f'<dt>Изделия</dt>\n          <dd><a class="link" href="{product.get_absolute_url()}">Кладка</a></dd>')
-        self.assertContains(
-            card, "<dt>Компонент</dt>\n          <dd>Люк</dd>\n          <dt>Описание</dt>\n          <dd>—</dd>"
-        )
-        self.assertContains(card, f'<a class="button with-icon" href="{part_of.get_absolute_url()}" title="Открыть карточку компонента">')
+        self.assertNotContains(card, "Использование")
+        self.assertContains(card, '<details class="usage-section" open>', count=2)
+        self.assertContains(card, '<summary><h3 class="caption">Компоненты</h3></summary>')
+        self.assertContains(card, '<summary><h3 class="caption">Изделия</h3></summary>')
+        self.assertContains(card, 'class="usage-item"', count=3)
+        self.assertContains(card, "<dt>Описание</dt>", count=1)
+        for value in ("Кладка", "Люк", "Рамка", "Стальной"):
+            self.assertContains(card, f"<dd>{value}</dd>")
+        self.assertContains(card, f'href="{product.get_absolute_url()}" title="Открыть карточку изделия"')
+        self.assertContains(card, f'<a data-related-card class="button with-icon" href="{part_of.get_absolute_url()}" title="Открыть карточку компонента">')
         self.assertNotContains(card, f'<a class="link" href="{part_of.get_absolute_url()}"')
         self.assertContains(card, f'<button form="unlink-component-{part_of.pk}"')
-        self.assertNotContains(card, f'form="unlink-component-{cutter_of.pk}"')
-        self.assertContains(card, f'<dt>Компоненты, вырез</dt>\n          <dd><a class="link" href="{cutter_of.get_absolute_url()}">Рамка</a></dd>')
+        self.assertContains(card, f'form="unlink-component-{cutter_of.pk}"')
+        self.assertContains(card, 'value="unlink_component_cutter"')
+        self.assertContains(card, "Компонент останется в каталоге без выреза.")
+        self.assertContains(card, f'href="{cutter_of.get_absolute_url()}" title="Открыть карточку компонента"')
         for text in ('id="picker-dialog"', 'id="link-dialog"', "technical_group_id"):
             self.assertNotContains(card, text)
 
-        response = self.post(model, "update", name="Пол, файл", description="STL", tags=[tag.pk])
+        response = self.post(model, "update", name="Пол, файл", description="STL")
         self.assertRedirects(response, model.get_absolute_url())
         model.refresh_from_db()
         self.assertEqual((model.name, model.description), ("Пол, файл", "STL"))
-        self.assertEqual(list(model.tags.all()), [tag])
         self.assertEqual(Product.objects.get().name, "Кладка")
         closing = self.post(model, "update", name="Пол", then="close")
         self.assertRedirects(closing, reverse("library:catalog") + "?type=models")
         self.assertContains(self.post(model, "update", name=" "), "Укажите название")
 
-    def test_usage_unlinks_only_a_component_that_uses_the_model_as_part(self):
+    def test_unlink_product_preserves_properties_and_allows_relinking(self):
+        model = self.import_model()
+        product = self.product(model, description="Пол", collection_ids=[self.crypt.pk])
+        files = self.stored_files()
+        card = self.card(model)
+        self.assertContains(card, f'data-confirm="unlink-product-{product.pk}-dialog"')
+        self.assertContains(card, 'value="unlink_product"')
+        response = self.post(model, "unlink_product", product_id=product.pk)
+        self.assertRedirects(response, model.get_absolute_url())
+        product.refresh_from_db()
+        self.assertIsNone(product.model)
+        self.assertEqual((product.name, product.description), ("Плита", "Пол"))
+        self.assertEqual(list(product.collections.all()), [self.crypt])
+        self.assertEqual(self.stored_files(), files)
+        self.assertFalse(services.model_usage(model.pk))
+        self.assertContains(self.client.get(reverse("library:catalog"), {"type": "products"}), "Без модели")
+        card = self.card(product)
+        self.assertContains(card, "Модель изделия не выбрана.")
+        self.assertContains(card, 'data-pick-open="model"', count=1)
+        self.assertNotContains(card, 'data-upload-slot="model"')
+        other = self.import_model(NEW_STL, name="Замена")
+        self.post(product, "set_link", slot="model", model_id=other.pk)
+        self.post(model, "unlink_product", product_id=product.pk)
+        product.refresh_from_db()
+        self.assertEqual(product.model, other)
+
+    def test_usage_unlinks_only_the_selected_component_link(self):
         model = self.import_model(name="Пол", stl_name="floor.stl")
         part_of = services.create_component(source=ModelSource(model_id=model.pk), name="Люк")
         other = self.import_model(NEW_STL, name="Деталь")
@@ -512,8 +564,18 @@ class ModelCardTests(CardCase):
         part_of.refresh_from_db()
         self.assertIsNone(part_of.model)
         card = self.card(model)
-        self.assertNotContains(card, "<dt>Компонент</dt>")
-        self.assertContains(card, "<dt>Компоненты, вырез</dt>")
+        self.assertNotContains(card, "Роль модели")
+        self.assertContains(card, "<dd>Рамка</dd>")
+
+        self.post(other, "unlink_component_cutter", component_id=cutter_of.pk)
+        cutter_of.refresh_from_db()
+        self.assertEqual(cutter_of.cutter, model)
+        response = self.post(model, "unlink_component_cutter", component_id=cutter_of.pk)
+        self.assertRedirects(response, model.get_absolute_url())
+        cutter_of.refresh_from_db()
+        self.assertEqual(cutter_of.model, other)
+        self.assertIsNone(cutter_of.cutter)
+        self.assertNotContains(self.card(model), '<h3 class="caption">Компоненты</h3>')
         self.assertEqual(self.stored_files(), files)
 
     def test_replacement_names_dependents_before_saving_and_refreshes_their_cards(self):

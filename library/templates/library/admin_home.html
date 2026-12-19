@@ -14,17 +14,5 @@
       <ul class="stats"><li>Коллекций: {{ summary.collections }}</li></ul>
       <span>Открыть →</span>
     </a>
-    <a class="module" href="{% url 'library:admin_tags' %}">
-      <svg viewBox="0 0 48 48"><path d="M6 6H24L42 24 24 42 6 24Z M15 15H15.1"/></svg>
-      <h2>Теги</h2>
-      <ul class="stats"><li>Групп тегов: {{ summary.tag_groups }}</li><li>Тегов: {{ summary.tags }}</li></ul>
-      <span>Открыть →</span>
-    </a>
-    <a class="module" href="{% url 'library:admin_users' %}">
-      <svg viewBox="0 0 48 48"><path d="M24 6a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M6 42C6 32 14 28 24 28S42 32 42 42"/></svg>
-      <h2>Пользователи</h2>
-      <ul class="stats"><li>В разработке</li></ul>
-      <span>Открыть →</span>
-    </a>
 </div>
 {% endblock %}

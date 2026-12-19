@@ -1,96 +1,19 @@
 <div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
-  {% if record %}
-  <a class="back" href="{{ request.path }}">← Коллекции</a>
-  <div class="row"><h1>Коллекция: {{ record.name }}</h1>{% if mode == "view" %}<a class="button with-icon" href="?mode=delete&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="delete" %}Удалить</a>{% endif %}</div>
-  <div class="side narrow">
-    {% if mode == "edit" %}
-    {% with d=draft|default:record %}
-    <form method="post" class="panel edit">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="update">
-      <input type="hidden" name="id" value="{{ record.id }}">
-      <h2>Правка свойств</h2>
-      {% include "library/_admin_error.html" %}
-      <label>Название <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
-      <label>Группа
-        <select name="technical_group_id" required>
-          {% for group in groups %}
-          <option value="{{ group.id }}"{% if d.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      {% if record.product_count %}<p class="muted">Перенос в другую группу доступен только для пустой коллекции.</p>{% endif %}
-      <label>Описание <textarea name="description" rows="3">{{ d.description }}</textarea></label>
-      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-    </form>
-    {% endwith %}
-    {% else %}
-    {% if mode == "delete" %}
-    <form method="post" class="alert">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="delete">
-      <input type="hidden" name="id" value="{{ record.id }}">
-      <p>Удалить коллекцию «{{ record.name }}»? Изделий в ней: {{ record.product_count }}. Они останутся в библиотеке и в других коллекциях.</p>
-      <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-    </form>
-    {% endif %}
-    <div class="panel">
-      <h2>Свойства</h2>
-      <dl class="facts">
-        <dt>ID</dt><dd>{{ record.id }}</dd>
-        {% if record.description %}<dt>Описание</dt><dd>{{ record.description }}</dd>{% endif %}
-        <dt>Группа</dt><dd>{{ record.technical_group.name }}</dd>
-        <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
-      </dl>
-      {% if mode == "view" %}<div class="toolbar"><a class="button with-icon" href="?mode=edit&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="edit" %}Изменить</a></div>{% endif %}
-    </div>
-    <div class="panel">
-      <h2>Изделия</h2>
-      {% include "library/_admin_related.html" with empty="В коллекции нет изделий." %}
-    </div>
-    {% endif %}
-  </div>
-  {% else %}
   <div class="row">
     <h1>Коллекции</h1>
-    {% if groups %}<button type="button" class="primary icon-button" data-dialog="create-dialog" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
+    {% if groups %}<button type="button" class="primary icon-button" aria-haspopup="dialog" data-dialog="create-dialog" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
   </div>
-  {% if mode != "create" or not groups %}{% include "library/_admin_error.html" %}{% endif %}
+  {% if not groups %}{% include "library/_admin_error.html" %}{% endif %}
   {% if not groups %}
-  <p class="muted summary">Коллекция принадлежит группе. Сначала <a class="link" href="{% url 'library:admin_groups' %}" hx-boost="false">создайте группу</a>.</p>
+  <p class="muted summary">Чтобы добавить коллекцию, сначала <a class="link" href="{% url 'library:admin_groups' %}" hx-boost="false">создайте группу</a>.</p>
   {% endif %}
-  <p class="muted summary">{% if collections %}Найдено {{ collections|length }}{% else %}Коллекций пока нет.{% endif %}</p>
-  <div class="modules">
+  {% include "library/_admin_search.html" with entries=collections %}
+  <div class="grid">
     {% for collection in collections %}
-    <a class="module" href="?mode=view&amp;id={{ collection.id }}">
-      <svg viewBox="0 0 48 48"><path d="M6 14H42V42H6Z M10 8H38 M14 22H34 M14 30H28"/></svg>
-      <h2>{{ collection.name }}</h2>
-      <ul class="stats"><li>Группа: {{ collection.technical_group.name }}</li><li>Изделий: {{ collection.product_count }}</li></ul>
-      <span>Открыть →</span>
-    </a>
+    {% include "library/_directory_card.html" with entry=collection kind="collection" %}
     {% endfor %}
   </div>
-  {% if groups %}
-  {# Форма создания — окно поверх списка. #}
-  <dialog id="create-dialog" class="window small" aria-labelledby="create-title"{% if mode == "create" %} data-open{% endif %}>
-    <div class="row"><h2 id="create-title">Новая коллекция</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <form method="post" class="panel edit">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="create">
-      {% if mode == "create" %}{% include "library/_admin_error.html" %}{% endif %}
-      <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
-      <label>Группа
-          <select name="technical_group_id" required>
-            <option value="">Выберите группу…</option>
-            {% for group in groups %}
-            <option value="{{ group.id }}"{% if draft.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
-            {% endfor %}
-          </select>
-        </label>
-      <label>Описание <textarea name="description" rows="3">{{ draft.description }}</textarea></label>
-      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button></div>
-    </form>
-  </dialog>
-  {% endif %}
+  {% if groups or record %}
+  {% include "library/_directory_window.html" with kind="collection" %}
   {% endif %}
 </div>

@@ -7,17 +7,8 @@
   <form id="picker-form" class="edit" action="{% url 'library:model_picker' %}"
         hx-get="{% url 'library:model_picker' %}" hx-target="#picker-results"
         hx-trigger="refresh, change, input delay:300ms from:#picker-query">
+    {% if chosen_type == "products" and not resource %}<input type="hidden" name="product_import" value="1">{% endif %}
     <input type="search" id="picker-query" name="q" placeholder="Поиск по названию" aria-label="Поиск модели по названию">
-    {% for tag_group in tag_groups %}
-    {% if tag_group.tags.all %}
-    <div class="choices">
-      <span>{{ tag_group.name }}</span>
-      {% for tag in tag_group.tags.all %}
-      <label class="check"><input type="checkbox" name="tag" value="{{ tag.pk }}">{{ tag.name }}</label>
-      {% endfor %}
-    </div>
-    {% endif %}
-    {% endfor %}
   </form>
   <div id="picker-results" class="picker-list"></div>
 </dialog>

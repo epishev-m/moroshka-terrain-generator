@@ -1,9 +1,8 @@
-from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 
-from library.models import Collection, Component, Product, StlModel, Tag, TagGroup, TechnicalGroup, normalize_name
+from library.models import Collection, Component, Product, StlModel, TechnicalGroup, normalize_name
 
 _hashes = iter(range(1, 10**6))
 
@@ -23,17 +22,14 @@ def make_model(name="Модель", **fields):
     return StlModel.objects.create(**{**defaults, **fields})
 
 
-def make_product(name="Плита", group=None, model=None, tags=(), collections=()):
-    group = group or TechnicalGroup.objects.create(name="Группа")
-    product = Product.objects.create(name=name, technical_group=group, model=model or make_model(name))
-    product.tags.set(tags)
+def make_product(name="Плита", model=None, collections=()):
+    product = Product.objects.create(name=name, model=model or make_model(name))
     product.collections.set(collections)
     return product
 
 
-def make_component(name="Люк", model=None, cutter=None, tags=()):
+def make_component(name="Люк", model=None, cutter=None):
     component = Component.objects.create(name=name, model=model or make_model(name), cutter=cutter)
-    component.tags.set(tags)
     return component
 
 
@@ -42,7 +38,7 @@ class NormalizedNameTests(TestCase):
         self.assertEqual(normalize_name("  МЕТАЛЛ   ржавый "), "металл ржавый")
 
     def test_save_keeps_normalized_name_in_sync(self):
-        group = TagGroup.objects.create(name="  Материал ")
+        group = TechnicalGroup.objects.create(name="  Материал ")
         self.assertEqual(group.name, "Материал")
         self.assertEqual(group.name_normalized, "материал")
 
@@ -52,39 +48,16 @@ class NormalizedNameTests(TestCase):
         self.assertEqual(group.name_normalized, "сеттинг")
 
 
-class TagTests(TestCase):
-    def setUp(self):
-        self.material = TagGroup.objects.create(name="Материал")
-        Tag.objects.create(name="Металл", group=self.material)
-
-    def test_duplicate_name_in_group_is_rejected_regardless_of_case(self):
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Tag.objects.create(name="металл", group=self.material)
-        with self.assertRaises(ValidationError):
-            Tag(name="МЕТАЛЛ", group=self.material, name_normalized="металл").validate_constraints()
-
-    def test_same_name_in_another_group_gets_its_own_id(self):
-        other = TagGroup.objects.create(name="Состояние")
-        tag = Tag.objects.create(name="Металл", group=other)
-        self.assertEqual(Tag.objects.filter(name_normalized="металл").count(), 2)
-        self.assertNotEqual(tag.pk, self.material.tags.get().pk)
-
-    def test_group_with_tags_cannot_be_deleted(self):
-        with self.assertRaises(ProtectedError):
-            self.material.delete()
-
-
 class EntityTests(TestCase):
     def setUp(self):
         self.group = TechnicalGroup.objects.create(name="Стандарт")
 
-    def test_product_requires_model_and_group(self):
-        """Сценарий: изделие без модели создать нельзя."""
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Product.objects.create(name="Плита", technical_group=self.group)
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            Product.objects.create(name="Плита", model=make_model())
-        product = make_product(group=self.group)
+    def test_product_without_group_can_lose_its_model(self):
+        product = make_product()
+        product.model = None
+        product.save()
+        product.refresh_from_db()
+        self.assertIsNone(product.preview_model)
         self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
 
     def test_component_may_have_no_cutter_and_lose_its_part_model(self):
@@ -104,7 +77,7 @@ class EntityTests(TestCase):
     def test_referenced_model_is_protected(self):
         part, cutter, floor = make_model("Деталь"), make_model("Вырез"), make_model("Пол")
         make_component(model=part, cutter=cutter)
-        make_product(group=self.group, model=floor)
+        make_product(model=floor)
         for model in (part, cutter, floor):
             with self.subTest(model.name), self.assertRaises(ProtectedError):
                 model.delete()
@@ -116,25 +89,25 @@ class EntityTests(TestCase):
     def test_product_in_two_collections_is_one_record(self):
         first = Collection.objects.create(name="Катакомбы", technical_group=self.group)
         second = Collection.objects.create(name="Склеп", technical_group=self.group)
-        product = make_product(group=self.group, collections=[first, second])
+        product = make_product(collections=[first, second])
 
         product.collections.remove(first)
 
         self.assertEqual(Product.objects.count(), 1)
         self.assertEqual(list(second.products.all()), [product])
 
-    def test_group_with_collection_or_product_cannot_be_deleted(self):
+    def test_group_with_collection_cannot_be_deleted(self):
         collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
         with self.assertRaises(ProtectedError):
             self.group.delete()
         collection.delete()
-        make_product(group=self.group)
-        with self.assertRaises(ProtectedError):
-            self.group.delete()
+        product = make_product()
+        self.group.delete()
+        product.refresh_from_db()
 
     def test_deleting_collection_keeps_products(self):
         collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
-        product = make_product(group=self.group, collections=[collection])
+        product = make_product(collections=[collection])
 
         collection.delete()
 

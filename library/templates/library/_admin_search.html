@@ -1,0 +1,10 @@
+<form class="filterbar" action="{{ request.path }}" hx-get="{{ request.path }}"
+      hx-trigger="submit, input delay:300ms from:#query" hx-sync="this:replace">
+  <input type="search" id="query" name="q" value="{{ query }}" placeholder="{{ hint|default:'Поиск по названию' }}" aria-label="{{ hint|default:'Поиск по названию' }}">
+  <a class="button" href="{{ request.path }}">Сбросить</a>
+  <noscript><button>Применить</button></noscript>
+</form>
+{% include "library/_catalog_summary.html" with resources=entries filtered=query %}
+{% if query and not entries %}
+<div class="empty"><p>Попробуйте изменить запрос.</p><a class="button" href="{{ request.path }}">Сбросить поиск</a></div>
+{% endif %}

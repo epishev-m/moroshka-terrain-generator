@@ -66,7 +66,7 @@ class MediaCase(TestCase):
         return services.import_model(check, **{**defaults, **fields})
 
     def create_product(self, source, **fields):
-        defaults = dict(name="Плита", technical_group_id=self.group.pk)
+        defaults = dict(name="Плита")
         return services.create_product(source=source, **{**defaults, **fields})
 
     def counts(self):
@@ -132,14 +132,12 @@ class ImportModelServiceTests(MediaCase):
                 self.assertTrue(model.geometry_warnings)
                 self.assertEqual(stored(model), original)
 
-    def test_model_takes_description_and_tags(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        model = self.import_model(description="  Заготовка ", tag_ids=[str(tag.pk)])
+    def test_model_takes_description(self):
+        model = self.import_model(description="  Заготовка ")
         self.assertEqual(model.description, "Заготовка")
-        self.assertEqual(list(model.tags.all()), [tag])
 
-    def test_preview_name_and_known_tags_are_required(self):
-        for fields in ({"preview_png": b""}, {"preview_png": b"<svg/>"}, {"name": " "}, {"tag_ids": [999]}):
+    def test_preview_name_are_required(self):
+        for fields in ({"preview_png": b""}, {"preview_png": b"<svg/>"}, {"name": " "}):
             with self.subTest(fields), self.assertRaises(LibraryError):
                 self.import_model(**fields)
         self.assertFalse(StlModel.objects.exists())
@@ -155,7 +153,6 @@ class ImportModelServiceTests(MediaCase):
 class CreateProductServiceTests(MediaCase):
     def test_uploaded_file_becomes_a_model_named_after_the_product(self):
         """Сценарий: создать изделие, загрузив новый файл."""
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         collection = services.create_collection("Катакомбы", self.group.pk)
         original = box_stl()
 
@@ -163,17 +160,15 @@ class CreateProductServiceTests(MediaCase):
             file_source(original, "floor.stl"),
             name="Каменная кладка",
             description="Сырой камень",
-            tag_ids=[tag.pk],
             collection_ids=[collection.pk],
         )
 
         model = product.model
         self.assertEqual(self.counts(), (1, 1, 0))
-        self.assertEqual((model.name, model.description, model.tags.count()), ("Каменная кладка", "", 0))
+        self.assertEqual((model.name, model.description), ("Каменная кладка", ""))
         self.assertEqual(stored(model), original)
         self.assertEqual(model.stl_original_name, "floor.stl")
         self.assertEqual(product.description, "Сырой камень")
-        self.assertEqual(list(product.tags.all()), [tag])
         self.assertEqual(list(product.collections.all()), [collection])
         self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
         self.assertEqual(services.model_usage(model.pk).dependencies, ["Изделие «Каменная кладка»"])
@@ -213,27 +208,27 @@ class CreateProductServiceTests(MediaCase):
         self.assertEqual(StlModel.objects.values().get(pk=existing.pk), before)
         self.assertEqual(self.counts(), (2, 2, 0))
 
-    def test_product_needs_a_model_and_component_rejects_a_missing_one(self):
-        """Сценарий: создать изделие без модели нельзя."""
-        for source in (None, ModelSource(), ModelSource(model_id=""), ModelSource(model_id=999)):
+    def test_product_needs_only_a_name(self):
+        product = services.create_product(name="Плита")
+        self.assertIsNone(product.model_id)
+
+    def test_invalid_model_source_is_rejected(self):
+        for source in (ModelSource(), ModelSource(model_id=""), ModelSource(model_id=999)):
             with self.subTest(source):
                 with self.assertRaises(LibraryError):
                     self.create_product(source)
-                if source is not None:
-                    with self.assertRaises(LibraryError):
-                        services.create_component(source=source, name="Люк")
+                with self.assertRaises(LibraryError):
+                    services.create_component(source=source, name="Люк")
         self.assertEqual(self.counts(), (0, 0, 0))
 
-    def test_collection_of_another_group_cannot_be_assigned(self):
-        """Сценарий: назначить изделию коллекцию другой группы."""
-        foreign = services.create_collection("Орбита", services.create_technical_group("Компакт").pk)
-        with self.assertRaises(LibraryError):
-            self.create_product(file_source(box_stl()), collection_ids=[foreign.pk])
-        self.assertEqual(self.counts(), (0, 0, 0))
-        self.assertEqual(self.stored_files(), [])
+    def test_product_can_join_collections_of_different_groups(self):
+        first = services.create_collection("Склеп", self.group.pk)
+        other = services.create_collection("Орбита", services.create_technical_group("Компакт").pk)
+        product = self.create_product(file_source(box_stl()), collection_ids=[first.pk, other.pk])
+        self.assertCountEqual(product.collections.all(), [first, other])
 
     def test_refusal_leaves_neither_product_nor_model_nor_files(self):
-        for fields in ({"technical_group_id": ""}, {"name": " "}, {"tag_ids": [999]}):
+        for fields in ({"collection_ids": [999]}, {"name": " "}):
             with self.subTest(fields), self.assertRaises(LibraryError):
                 self.create_product(file_source(box_stl()), **fields)
         with self.assertRaises(LibraryError):
@@ -396,17 +391,41 @@ class ImportModelPageTests(ImportPageCase):
 class CreateProductPageTests(ImportPageCase):
     catalog_type = "products"
 
-    def save(self, stl_bytes=None, **fields):
-        fields.setdefault("technical_group_id", self.group.pk)
-        return super().save(stl_bytes, **fields)
+    def test_new_product_window_opens_whole(self):
+        page = self.client.get(reverse("library:catalog") + "?type=products")
+        self.assertContains(page, '<div class="panel stage">')
+        self.assertContains(page, '<button id="import-save" class="primary with-icon">')
+        self.assertNotContains(page, "Выберите модель или загрузите файл STL.")
+        html = page.content.decode()
+        self.assertLess(html.index('id="import-description"'), html.index('id="import-stl"'))
+        self.assertNotContains(page, 'id="import-cutter-field"')
+
+    def test_new_product_shows_plain_model_name_without_collections(self):
+        services.create_collection("Склеп", self.group.pk)
+        model = self.import_model(name="Плита")
+        selected = self.check(model_id=model.pk, trigger="import-model-id")
+        self.assertContains(selected, "<span>Плита</span>")
+        for response in (selected, self.check(box_stl())):
+            self.assertNotContains(response, 'name="collections"')
+            self.assertNotContains(response, 'href="')
+            self.assertNotContains(response, "ID ")
+        self.assertContains(self.check(box_stl()), "data-use-model")
+
+    def test_create_without_groups_or_collections(self):
+        services.delete_technical_group(self.group.pk)
+        self.save(box_stl(), name="Плита")
+        product = Product.objects.get()
+        self.assertFalse(product.collections.exists())
+        self.assertNotContains(self.card(product), "technical_group_id")
 
     def test_measured_size_is_shown_on_model_and_product_cards(self):
         """Сценарий: модель 49,8 × 49,8 × 5 мм и изделие со ссылкой на неё."""
         model = self.import_model(name="Пол")
         chosen = self.check(model_id=model.pk, trigger="import-model-id")
         self.assertContains(chosen, "49,8 × 49,8 × 5 мм")
-        self.assertContains(chosen, 'value="Пол"')
-        self.assertContains(chosen, 'name="technical_group_id"')
+        self.assertContains(chosen, 'data-suggested-name="Пол"')
+        self.assertContains(chosen, 'data-remove-model')
+        self.assertNotContains(chosen, 'name="technical_group_id"')
 
         self.save(model_id=model.pk, name="Плита")
         product = Product.objects.get()
@@ -416,24 +435,26 @@ class CreateProductPageTests(ImportPageCase):
 
     def test_upload_creates_model_and_product(self):
         """Сценарий: создать изделие, загрузив новый файл."""
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         original = box_stl()
-        response = self.save(original, name="Каменная кладка", description="Сырой камень", tags=[tag.pk])
+        response = self.save(original, name="Каменная кладка", description="Сырой камень")
 
         product = Product.objects.get()
         model = StlModel.objects.get()
         self.assertEqual(response["HX-Redirect"], reverse("library:product_detail", args=[product.pk]))
         self.assertEqual(product.model, model)
-        self.assertEqual((model.name, model.description, model.tags.count()), ("Каменная кладка", "", 0))
+        self.assertEqual((model.name, model.description), ("Каменная кладка", ""))
         self.assertEqual(stored(model), original)
 
         model_card = self.card(model)
-        self.assertContains(model_card, f'<a class="link" href="{product.get_absolute_url()}">Каменная кладка</a>')
-        self.assertContains(model_card, "Использование")
+        self.assertContains(model_card, f'href="{product.get_absolute_url()}" title="Открыть карточку изделия"')
+        self.assertContains(model_card, '<h3 class="caption">Изделия</h3>')
+        self.assertNotContains(model_card, '<h3 class="caption">Компоненты</h3>')
         product_card = self.card(product)
-        self.assertContains(product_card, f'<a class="link" href="{model.get_absolute_url()}">Каменная кладка</a>')
+        self.assertContains(product_card, '<dd class="file-row">Каменная кладка')
+        self.assertContains(product_card, f'href="{model.get_absolute_url()}" title="Открыть карточку модели"')
         self.assertContains(product_card, model.viewer_url)
-        self.assertContains(product_card, "Форма клетки")
+        self.assertNotContains(product_card, "Форма клетки")
+        self.assertNotContains(product_card, "<dt>Размер</dt>")
         # Файл модели заменяют и скачивают только в её карточке.
         self.assertNotContains(product_card, 'id="resource-stl"')
         self.assertNotContains(product_card, reverse("library:model_download", args=[model.pk]))
@@ -451,7 +472,8 @@ class CreateProductPageTests(ImportPageCase):
         card = self.card(model)
         for product in Product.objects.all():
             self.assertEqual(product.model, model)
-            self.assertContains(card, f'href="{product.get_absolute_url()}">{product.name}</a>')
+            self.assertContains(card, f"<dd>{product.name}</dd>")
+            self.assertContains(card, f'href="{product.get_absolute_url()}" title="Открыть карточку изделия"')
         catalog = reverse("library:catalog")
         self.assertContains(self.client.get(f"{catalog}?type=products"), 'class="card"', count=2)
         self.assertContains(self.client.get(f"{catalog}?type=models"), 'class="card"', count=1)
@@ -479,22 +501,26 @@ class CreateProductPageTests(ImportPageCase):
         self.assertNotEqual(separate, existing)
         self.assertEqual(StlModel.objects.values().get(pk=existing.pk), before)
 
-    def test_product_without_model_is_refused(self):
-        """Сценарий: создать изделие без модели нельзя."""
-        for response in (self.check(), self.save(), self.save(model_id=999)):
-            self.assertEqual(response.status_code, 200)
-            self.assertNotContains(response, 'id="import-save"')
-        self.assertContains(self.save(), "Укажите модель")
+    def test_product_without_model_opens_its_card(self):
+        response = self.save(name="Плита", model_id="")
+        product = Product.objects.get(name="Плита")
+        self.assertIsNone(product.model_id)
+        self.assertEqual(response["HX-Redirect"], product.get_absolute_url())
+        self.assertContains(self.card(product), "Модель изделия не выбрана")
+        self.assertEqual(self.stored_files(), [])
+
+    def test_blank_name_and_stale_model_are_rejected(self):
+        self.assertContains(self.save(name="  "), "Укажите название.")
         self.assertContains(self.save(model_id=999), "Выбранная модель не найдена")
         self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_refused_save_keeps_entered_values_and_creates_nothing(self):
         response = self.save(box_stl(), preview=None, name="Моя плита", description="Черновик")
         self.assertContains(response, "Превью не получено")
-        self.assertContains(response, 'value="Моя плита"')
-        self.assertContains(response, "Черновик")
-        self.assertContains(response, f'<option value="{self.group.pk}" selected>')
-        self.assertContains(self.save(box_stl(), technical_group_id=""), "Выберите группу")
+        # Поля изделия остаются в форме вне областей замены HTMX.
+        self.assertNotContains(response, 'id="import-name"')
+        self.assertNotContains(response, 'id="import-description"')
+        self.assertNotContains(response, "technical_group_id")
         self.assertEqual(self.counts(), (0, 0, 0))
         self.assertEqual(self.stored_files(), [])
 
@@ -503,7 +529,6 @@ class BatchImportPageTests(ImportPageCase):
     catalog_type = "products"
 
     def send(self, stl_bytes, file_name, **fields):
-        fields.setdefault("technical_group_id", self.group.pk)
         return self.upload("resource_import_item", stl_bytes, file_name, **fields)
 
     def test_import_window_offers_one_file_while_batch_is_switched_off(self):
@@ -512,31 +537,26 @@ class BatchImportPageTests(ImportPageCase):
             self.assertNotContains(page, "multiple")
 
     def test_common_fields_have_no_name_and_description(self):
-        services.create_tag("Камень", services.create_tag_group("Материал").pk)
         batch = reverse("library:resource_import_batch")
         response = self.client.get(batch, {"type": "products"})
-        self.assertContains(response, 'name="technical_group_id"')
-        self.assertContains(response, "Камень")
+        self.assertNotContains(response, 'name="technical_group_id"')
         self.assertNotContains(response, 'name="name"')
         self.assertNotContains(response, 'name="description"')
         self.assertNotContains(self.client.get(batch, {"type": "components"}), "technical_group_id")
         self.assertEqual(self.client.get(batch).status_code, 404)
 
-    def test_each_file_becomes_a_model_and_a_product_with_common_properties(self):
-        """Сценарий: три STL одной отправкой с общей группой, коллекцией и тегом."""
-        collection = services.create_collection("Катакомбы", self.group.pk)
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+    def test_each_file_becomes_a_model_and_a_product(self):
+        """Сценарий: три STL одной отправкой."""
         originals = {f"Плита {size}.stl": box_stl(extents=(size, size, 5)) for size in (20, 30, 40)}
 
         for file_name, stl in originals.items():
-            response = self.send(stl, file_name, collections=[collection.pk], tags=[tag.pk])
+            response = self.send(stl, file_name)
             product = Product.objects.get(name=file_name.removesuffix(".stl"))
             self.assertContains(response, reverse("library:product_detail", args=[product.pk]))
             self.assertEqual(stored(product.model), stl)
             self.assertEqual(product.model.name, product.name)
-            self.assertEqual(product.technical_group, self.group)
-            self.assertEqual(list(product.collections.all()), [collection])
-            self.assertEqual(list(product.tags.all()), [tag])
+            self.assertFalse(product.collections.exists())
+            self.assertNotContains(response, "ID ")
         self.assertEqual(self.counts(), (3, 3, 0))
 
     def test_rejected_file_does_not_stop_the_others(self):
@@ -566,16 +586,12 @@ class BatchImportPageTests(ImportPageCase):
         self.assertEqual(self.counts(), (2, 2, 0))
 
     def test_models_and_components_tabs_create_their_own_resources(self):
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         self.catalog_type = "models"
-        self.send(box_stl(), "Заготовка.stl", tags=[tag.pk])
-        blank = StlModel.objects.get()
-        self.assertEqual(list(blank.tags.all()), [tag])
+        self.send(box_stl(), "Заготовка.stl")
+        self.assertEqual(StlModel.objects.get().name, "Заготовка")
         self.assertEqual(self.counts(), (1, 0, 0))
 
         self.catalog_type = "components"
-        self.send(box_stl(extents=(10, 10, 2)), "Люк.stl", tags=[tag.pk])
+        self.send(box_stl(extents=(10, 10, 2)), "Люк.stl")
         component = Component.objects.get()
         self.assertEqual((component.name, component.model.name, component.cutter), ("Люк", "Люк", None))
-        self.assertEqual(list(component.tags.all()), [tag])
-        self.assertFalse(component.model.tags.exists())

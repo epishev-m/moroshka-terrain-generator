@@ -1,8 +1,5 @@
-<p class="muted">Каждый файл станет отдельной моделью{% if chosen_type == "products" %} и изделием со ссылкой на неё{% elif chosen_type == "components" %} и компонентом со ссылкой на неё, без выреза{% endif %}. Название берётся из имени файла. Свойства ниже получат все {% if chosen_type == "products" %}изделия{% elif chosen_type == "components" %}компоненты{% else %}модели{% endif %}, название и описание можно поправить в карточке.</p>
-<fieldset id="batch-fields">
-{% include "library/_resource_fields.html" %}
-</fieldset>
-<ul id="batch-files" class="tags files"></ul>
+<p class="muted">Каждый файл станет отдельной моделью{% if chosen_type == "products" %} и изделием со ссылкой на неё{% elif chosen_type == "components" %} и компонентом со ссылкой на неё, без выреза{% endif %}. Название берётся из имени файла. Название и описание можно поправить в карточке.</p>
+<ul id="batch-files" class="files"></ul>
 <div class="actions">
   <button type="button" id="batch-start" class="primary">Импортировать</button>
   <small id="batch-summary" role="status"></small>

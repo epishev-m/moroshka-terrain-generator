@@ -1,82 +1,13 @@
 <div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
-  {% if record %}
-  <a class="back" href="{{ request.path }}">← Группы</a>
-  <div class="row"><h1>Группа: {{ record.name }}</h1>{% if mode == "view" %}<a class="button with-icon" href="?mode=delete&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="delete" %}Удалить</a>{% endif %}</div>
-  <div class="side narrow">
-    {% if mode == "edit" %}
-    {% with d=draft|default:record %}
-    <form method="post" class="panel edit">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="update">
-      <input type="hidden" name="id" value="{{ record.id }}">
-      <h2>Правка свойств</h2>
-      {% include "library/_admin_error.html" %}
-      <label>Название <input type="text" name="name" required maxlength="200" value="{{ d.name }}" autofocus></label>
-      <label>Описание <textarea name="description" rows="3">{{ d.description }}</textarea></label>
-      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-    </form>
-    {% endwith %}
-    {% else %}
-    {% if mode == "delete" %}
-      {% if related %}
-      <div class="alert">
-        <p>Удалить нельзя. Сначала удалите или перенесите связанные коллекции и изделия.</p>
-        <div class="toolbar"><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Закрыть</a></div>
-      </div>
-      {% else %}
-      <form method="post" class="alert">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="delete">
-        <input type="hidden" name="id" value="{{ record.id }}">
-        <p>Удалить группу «{{ record.name }}»? Связанных коллекций и изделий нет.</p>
-        <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-      </form>
-      {% endif %}
-    {% endif %}
-    <div class="panel">
-      <h2>Свойства</h2>
-      <dl class="facts">
-        <dt>ID</dt><dd>{{ record.id }}</dd>
-        {% if record.description %}<dt>Описание</dt><dd>{{ record.description }}</dd>{% endif %}
-        <dt>Коллекций</dt><dd>{{ record.collection_count }}</dd>
-        <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
-      </dl>
-      {% if mode == "view" %}<div class="toolbar"><a class="button with-icon" href="?mode=edit&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="edit" %}Изменить</a></div>{% endif %}
-    </div>
-    <div class="panel">
-      <h2>Связи</h2>
-      {% include "library/_admin_related.html" with empty="Связанных коллекций и изделий нет." %}
-    </div>
-    {% endif %}
-  </div>
-  {% else %}
   <div class="row">
     <h1>Группы</h1>
-    <button type="button" class="primary icon-button" data-dialog="create-dialog" title="Добавить группу" aria-label="Добавить группу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="primary icon-button" aria-haspopup="dialog" data-dialog="create-dialog" title="Добавить группу" aria-label="Добавить группу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
-  {% if mode != "create" %}{% include "library/_admin_error.html" %}{% endif %}
-  <p class="muted summary">{% if groups %}Найдено {{ groups|length }}{% else %}Групп пока нет.{% endif %}</p>
-  <div class="modules">
+  {% include "library/_admin_search.html" with entries=groups %}
+  <div class="grid">
     {% for group in groups %}
-    <a class="module" href="?mode=view&amp;id={{ group.id }}">
-      <svg viewBox="0 0 48 48"><path d="M6 8H42V20H6Z M6 28H42V40H6Z M14 14H14.1 M14 34H14.1"/></svg>
-      <h2>{{ group.name }}</h2>
-      <ul class="stats"><li>Коллекций: {{ group.collection_count }}</li><li>Изделий: {{ group.product_count }}</li></ul>
-      <span>Открыть →</span>
-    </a>
+    {% include "library/_directory_card.html" with entry=group kind="group" %}
     {% endfor %}
   </div>
-  {# Форма создания — окно поверх списка. #}
-  <dialog id="create-dialog" class="window small" aria-labelledby="create-title"{% if mode == "create" %} data-open{% endif %}>
-    <div class="row"><h2 id="create-title">Новая группа</h2><button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <form method="post" class="panel edit">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="create">
-      {% if mode == "create" %}{% include "library/_admin_error.html" %}{% endif %}
-      <label>Название <input type="text" name="name" required maxlength="200" value="{{ draft.name }}" autofocus></label>
-      <label>Описание <textarea name="description" rows="3">{{ draft.description }}</textarea></label>
-      <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Добавить</button><button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button></div>
-    </form>
-  </dialog>
-  {% endif %}
+  {% include "library/_directory_window.html" with kind="group" %}
 </div>

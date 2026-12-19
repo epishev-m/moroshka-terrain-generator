@@ -22,8 +22,6 @@ from .models import (
     NamedModel,
     Product,
     StlModel,
-    Tag,
-    TagGroup,
     TechnicalGroup,
     normalize_name,
 )
@@ -77,8 +75,7 @@ def update_technical_group(group_id, name, description=""):
 
 def technical_group_dependencies(group_id):
     collections = Collection.objects.filter(technical_group_id=group_id)
-    products = Product.objects.filter(technical_group_id=group_id)
-    return [f"Коллекция «{c.name}»" for c in collections] + [f"Изделие «{p.name}»" for p in products]
+    return [f"Коллекция «{c.name}»" for c in collections]
 
 
 @transaction.atomic
@@ -87,7 +84,7 @@ def delete_technical_group(group_id):
     dependencies = technical_group_dependencies(group.pk)
     if dependencies:
         raise LibraryError(
-            f"Группу «{group.name}» нельзя удалить, пока с ней связаны коллекции или изделия.",
+            f"Группу «{group.name}» нельзя удалить, пока с ней связаны коллекции.",
             dependencies,
         )
     group.delete()
@@ -102,17 +99,22 @@ def create_collection(name, technical_group_id, description=""):
 
 
 @transaction.atomic
+def unlink_collection(group_id, collection_id):
+    collection = _chosen(Collection, collection_id, "Коллекция не найдена.")
+    if not group_id or collection.technical_group_id != group_id:
+        raise LibraryError("Коллекция больше не привязана к этой группе.")
+    collection.technical_group = None
+    collection.save(update_fields=["technical_group"])
+
+
+@transaction.atomic
 def update_collection(collection_id, name, technical_group_id, description=""):
     collection = _locked(Collection, collection_id)
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
-    if group.pk != collection.technical_group_id:
-        product_count = collection.products.count()
-        if product_count:
-            raise LibraryError(
-                f"Коллекцию «{collection.name}» нельзя перенести в другую группу, "
-                f"пока в ней есть изделия. Сначала исключите их из коллекции. Изделий: {product_count}."
-            )
-        collection.technical_group = group
+    if collection.technical_group_id is not None or technical_group_id:
+        group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
+    else:
+        group = None
+    collection.technical_group = group
     collection.name = _clean_name(name)
     collection.description = description.strip()
     collection.save()
@@ -122,77 +124,6 @@ def update_collection(collection_id, name, technical_group_id, description=""):
 @transaction.atomic
 def delete_collection(collection_id):
     _locked(Collection, collection_id).delete()
-
-
-@transaction.atomic
-def create_tag_group(name):
-    return TagGroup.objects.create(name=_clean_name(name))
-
-
-@transaction.atomic
-def rename_tag_group(group_id, name):
-    group = _locked(TagGroup, group_id)
-    group.name = _clean_name(name)
-    group.save()
-    return group
-
-
-@transaction.atomic
-def delete_tag_group(group_id):
-    group = _locked(TagGroup, group_id)
-    tag_count = group.tags.count()
-    if tag_count:
-        raise LibraryError(
-            f"Группу «{group.name}» нельзя удалить, пока в ней есть теги. "
-            f"Удалите их или перенесите в другие группы. Тегов: {tag_count}."
-        )
-    group.delete()
-
-
-def _name_taken(group, name, except_tag_id=None):
-    same = Tag.objects.filter(group=group, name_normalized=normalize_name(name))
-    return same.exclude(pk=except_tag_id).exists()
-
-
-@transaction.atomic
-def create_tag(name, group_id):
-    group = _chosen(TagGroup, group_id, "Выберите группу тегов.")
-    name = _clean_name(name)
-    if _name_taken(group, name):
-        raise LibraryError(f"В группе «{group.name}» уже есть тег «{name}».")
-    return Tag.objects.create(name=name, group=group)
-
-
-@transaction.atomic
-def update_tag(tag_id, name, group_id):
-    tag = _locked(Tag, tag_id)
-    group = _chosen(TagGroup, group_id, "Выберите группу тегов.")
-    name = _clean_name(name)
-    if _name_taken(group, name, except_tag_id=tag.pk):
-        if group.pk != tag.group_id:
-            raise LibraryError(
-                f"В группе «{group.name}» уже есть тег «{name}». "
-                "Переименуйте переносимый тег и повторите перенос."
-            )
-        raise LibraryError(f"В группе «{group.name}» уже есть тег «{name}».")
-    tag.name = name
-    tag.group = group
-    tag.save()
-    return tag
-
-
-@transaction.atomic
-def delete_tag(tag_id):
-    _locked(Tag, tag_id).delete()
-
-
-def tag_usage(tag_id):
-    """Ресурсы с этим тегом. У модели, компонента и изделия теги свои."""
-    return [
-        f"{resource.kind_label} «{resource.name}»"
-        for model in (Product, StlModel, Component)
-        for resource in model.objects.filter(tags=tag_id)
-    ]
 
 
 CUTTER_SUFFIX = " — вырез"
@@ -352,26 +283,13 @@ def _require_distinct(model, cutter):
         raise LibraryError("Модель детали и модель выреза должны быть разными.")
 
 
-def _placement(technical_group_id, collection_ids, stale_message):
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
-    collections = _chosen_many(Collection, collection_ids, stale_message)
-    for collection in collections:
-        if collection.technical_group_id != group.pk:
-            raise LibraryError(
-                f"Коллекция «{collection.name}» относится к другой группе."
-            )
-    return group, collections
-
-
-STALE_TAG = "Выбранный тег не найден. Откройте окно заново."
 STALE_COLLECTION = "Выбранная коллекция не найдена. Откройте окно заново."
 
 
-def import_model(check, *, stl_name, preview_png, name, description="", tag_ids=(), allow_duplicate=False):
+def import_model(check, *, stl_name, preview_png, name, description="", allow_duplicate=False):
     """Создать модель из проверенного STL. Превью рисует браузер, без него модель не сохраняем."""
     name = _clean_name(name)
     with _saving_files() as saved_files:
-        tags = _chosen_many(Tag, tag_ids, STALE_TAG)
         model = _new_model(
             check,
             name=name,
@@ -382,39 +300,34 @@ def import_model(check, *, stl_name, preview_png, name, description="", tag_ids=
         )
         model.description = description.strip()
         model.save()
-        model.tags.set(tags)
     return model
 
 
-def create_product(*, source, name, description="", tag_ids=(), technical_group_id=None, collection_ids=()):
-    """Создать изделие со ссылкой на модель из source.
+def create_product(*, name, source=None, description="", collection_ids=()):
+    """Создать изделие с необязательной ссылкой на модель.
 
-    Новая модель получает название изделия, описания и тегов у неё нет.
+    Новая модель получает название изделия, описания у неё нет.
     При любом отказе не создаётся ничего.
     """
     name = _clean_name(name)
     with _saving_files() as saved_files:
-        tags = _chosen_many(Tag, tag_ids, STALE_TAG)
-        group, collections = _placement(technical_group_id, collection_ids, STALE_COLLECTION)
+        collections = _chosen_many(Collection, collection_ids, STALE_COLLECTION)
         product = Product.objects.create(
             name=name,
             description=description.strip(),
-            technical_group=group,
-            model=_model_from(source, name, saved_files),
+            model=_model_from(source, name, saved_files) if source is not None else None,
         )
-        product.tags.set(tags)
         product.collections.set(collections)
     return product
 
 
-def create_component(*, source, cutter_source=None, name, description="", tag_ids=()):
+def create_component(*, source, cutter_source=None, name, description=""):
     """Создать компонент. Модель детали и модель выреза необязательны: без source и cutter_source ссылок нет.
 
     Отказ по любому из файлов не оставляет ни компонента, ни моделей, ни файлов.
     """
     name = _clean_name(name)
     with _saving_files() as saved_files:
-        tags = _chosen_many(Tag, tag_ids, STALE_TAG)
         model = _model_from(source, name, saved_files) if source is not None else None
         cutter = None
         if cutter_source is not None:
@@ -423,49 +336,34 @@ def create_component(*, source, cutter_source=None, name, description="", tag_id
         component = Component.objects.create(
             name=name, description=description.strip(), model=model, cutter=cutter
         )
-        component.tags.set(tags)
     return component
 
 
-def _update_common(resource, name, description, tag_ids):
-    tags = _chosen_many(Tag, tag_ids, STALE_TAG)
+def _update_common(resource, name, description):
     resource.name = _clean_name(name)
     resource.description = description.strip()
     resource.save()
-    resource.tags.set(tags)
     return resource
 
 
 @transaction.atomic
-def update_model(model_id, *, name, description="", tag_ids=()):
-    return _update_common(_locked(StlModel, model_id), name, description, tag_ids)
+def update_model(model_id, *, name, description=""):
+    return _update_common(_locked(StlModel, model_id), name, description)
 
 
 @transaction.atomic
-def update_component(component_id, *, name, description="", tag_ids=()):
-    return _update_common(_locked(Component, component_id), name, description, tag_ids)
+def update_component(component_id, *, name, description=""):
+    return _update_common(_locked(Component, component_id), name, description)
 
 
 @transaction.atomic
 def update_product(
-    product_id, *, name, description="", tag_ids=(), technical_group_id=None, collection_ids=()
+    product_id, *, name, description="", collection_ids=()
 ):
-    """Изменить свойства изделия.
-
-    Группу можно сменить, только если до правки изделие не входило
-    ни в одну коллекцию. Снять коллекции и сменить группу одной правкой нельзя.
-    """
+    """Изменить свойства изделия и его коллекции."""
     product = _locked(Product, product_id)
-    # Запрет смены группы называем раньше, чем чужую группу у отмеченных коллекций.
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
-    if group.pk != product.technical_group_id and product.collections.exists():
-        raise LibraryError(
-            f"Группу изделия «{product.name}» нельзя сменить, пока изделие "
-            "входит в коллекции. Сначала исключите его из всех коллекций и сохраните."
-        )
-    group, collections = _placement(technical_group_id, collection_ids, STALE_COLLECTION)
-    product.technical_group = group
-    _update_common(product, name, description, tag_ids)
+    collections = _chosen_many(Collection, collection_ids, STALE_COLLECTION)
+    _update_common(product, name, description)
     product.collections.set(collections)
     return product
 
@@ -500,6 +398,18 @@ def set_product_model(product_id, source):
     return product
 
 
+@transaction.atomic
+def unlink_model_from_product(model_id, product_id):
+    """Снять связь, только если изделие всё ещё использует эту модель."""
+    try:
+        product = _locked(Product, product_id)
+    except (Product.DoesNotExist, ValueError, TypeError):
+        return
+    if product.model_id == model_id:
+        product.model = None
+        product.save()
+
+
 def set_component_model(component_id, source):
     """Сменить модель детали. Прежняя модель остаётся в каталоге."""
     with _saving_files() as saved_files:
@@ -532,18 +442,22 @@ def remove_component_model(component_id):
 
 
 @transaction.atomic
-def unlink_model_from_component(model_id, component_id):
-    """Снять ссылку компонента на деталь из карточки модели.
+def unlink_model_from_component(model_id, component_id, *, cutter=False):
+    """Отвязать основу или вырез из карточки модели.
 
-    Карточка могла устареть: если компонента нет или деталь у него уже другая, ничего не меняется.
+    Карточка могла устареть: если компонента нет или выбранная ссылка изменилась, ничего не меняется.
     """
     try:
         component = _locked(Component, component_id)
     except (Component.DoesNotExist, ValueError, TypeError):
         return
-    if component.model_id == model_id:
+    if cutter and component.cutter_id == model_id:
+        component.cutter = None
+    elif not cutter and component.model_id == model_id:
         component.model = None
-        component.save()
+    else:
+        return
+    component.save()
 
 
 @transaction.atomic
@@ -579,6 +493,10 @@ class ModelUsage:
     products: list
     part_components: list
     cutter_components: list
+
+    @property
+    def components(self):
+        return self.part_components + self.cutter_components
 
     def __bool__(self):
         return bool(self.products or self.part_components or self.cutter_components)
@@ -643,8 +561,6 @@ def library_summary():
         "components": Component.objects.count(),
         "groups": TechnicalGroup.objects.count(),
         "collections": Collection.objects.count(),
-        "tag_groups": TagGroup.objects.count(),
-        "tags": Tag.objects.count(),
     }
 
 
@@ -655,22 +571,19 @@ def find_resources(
     technical_group_ids=(),
     collection_ids=(),
     without_collection=False,
-    tag_ids=(),
 ):
     """Выдача одного типа каталога по правилам из docs/library.md, «Навигация».
 
-    Поиск и теги сравниваются со свойствами самого ресурса, а не его модели.
+    Поиск учитывает название самого ресурса.
     Группы и коллекции есть только у изделий, для моделей и компонентов они не учитываются.
     """
     resources = CATALOG_MODEL[CatalogType(catalog_type)].objects.all()
     needle = normalize_name(query or "")
     if needle:
         resources = resources.filter(name_normalized__contains=needle)
-    if tag_ids:
-        resources = resources.filter(tags__in=tag_ids)
     if catalog_type == CatalogType.PRODUCTS:
         if technical_group_ids:
-            resources = resources.filter(technical_group_id__in=technical_group_ids)
+            resources = resources.filter(collections__technical_group_id__in=technical_group_ids)
         if collection_ids or without_collection:
             in_collections = Q(collections__in=collection_ids)
             if without_collection:

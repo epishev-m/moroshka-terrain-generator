@@ -2,7 +2,7 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
-from library.models import Collection, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, TechnicalGroup
 
 from .test_models import make_model, make_component, make_product
 
@@ -21,16 +21,18 @@ class NavigationTests(TestCase):
 
     def test_admin_home_lists_sections_and_menu_shows_them(self):
         response = self.client.get(reverse("library:admin_home"))
-        for name in ("admin_groups", "admin_collections", "admin_tags", "admin_users"):
+        for name in ("admin_groups", "admin_collections"):
             self.assertContains(response, f'class="module" href="{reverse(f"library:{name}")}"')
         self.assertContains(response, f'<a href="{reverse("library:admin_groups")}">')
+        self.assertNotContains(response, "Пользователи")
+        self.assertEqual(self.client.get("/admin/users/").status_code, 404)
         self.assertNotContains(response, "?type=models")
         catalog = self.client.get(reverse("library:catalog"))
         self.assertNotContains(catalog, reverse("library:admin_groups"))
 
     def test_section_tiles_show_counts(self):
         group = TechnicalGroup.objects.create(name="Стандарт")
-        make_product("Плита", group)
+        make_product("Плита")
         make_model("Основа")
         make_component("Люк", cutter=make_model("Вырез люка"))
         home = self.client.get(reverse("library:home"))
@@ -39,17 +41,13 @@ class NavigationTests(TestCase):
         for text in ("Шаблонов", "Вырезов", "Готовых моделей"):
             self.assertNotContains(home, text)
         self.assertContains(home, 'class="nav"')
-        self.assertContains(self.client.get(reverse("library:admin_home")), "Групп тегов: 0")
 
     def test_admin_sections_open_and_show_records(self):
         group = TechnicalGroup.objects.create(name="Стандарт")
         Collection.objects.create(name="Катакомбы", technical_group=group)
-        Tag.objects.create(name="Металл", group=TagGroup.objects.create(name="Материал"))
         expected = {
             "admin_collections": "Катакомбы",
             "admin_groups": "Стандарт",
-            "admin_tags": "Металл",
-            "admin_users": "появится позже",
         }
         for name, text in expected.items():
             with self.subTest(name):

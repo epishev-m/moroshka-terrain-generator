@@ -35,23 +35,9 @@
         <summary{% if not product_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
         <div class="list">
           {% for collection in collections %}
-          <label title="{{ collection.technical_group.name }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ collection.name }}</label>
+          <label title="{{ collection.technical_group.name|default:"Без группы" }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ collection.name }}</label>
           {% endfor %}
           <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>Без коллекции</label>
-        </div>
-      </details>
-      <details class="drop">
-        <summary>Теги {% include "library/_catalog_counts.html" with only="tag" %}</summary>
-        <div class="list">
-          {% for tag_group in tag_groups %}
-          {% if tag_group.tags.all %}
-          <small>{{ tag_group.name }}</small>
-          {% for tag in tag_group.tags.all %}
-          <label><input type="checkbox" name="tag" value="{{ tag.pk }}"{% if tag.pk in chosen_tags %} checked{% endif %}>{{ tag.name }}</label>
-          {% endfor %}
-          {% endif %}
-          {% empty %}<small>Тегов пока нет.</small>
-          {% endfor %}
         </div>
       </details>
       <a class="button" href="{{ reset_url }}">Сбросить</a>
@@ -62,7 +48,7 @@
       {% include "library/_catalog_results.html" %}
     </div>
     {% if resource %}
-    {% include "library/_resource_window.html" with name=form.name values=form.values chosen_tags=form.chosen_tags chosen_collections=form.chosen_collections %}
+    {% include "library/_resource_window.html" with name=form.name values=form.values chosen_collections=form.chosen_collections %}
     {% else %}
     {# Тип ресурса задаёт открытый тип каталога. #}
     <dialog id="import-dialog" class="window" aria-labelledby="import-title">
@@ -75,8 +61,8 @@
         {% csrf_token %}
         <input type="hidden" name="type" id="import-type" value="{{ chosen_type }}">
         <div class="panel">
-          {% if chosen_type == "components" %}
-          {# Поля компонента не зависят от выбора основы: сервер их не перерисовывает. #}
+          {% if chosen_type != "models" %}
+          {# Поля ресурса не зависят от выбора модели: сервер их не перерисовывает. #}
           <dl class="facts aligned" id="import-own">
             <dt><label for="import-name">Название</label></dt>
             <dd><input type="text" name="name" id="import-name" required maxlength="200" autocomplete="off" autofocus></dd>
@@ -85,9 +71,9 @@
           </dl>
           {% endif %}
           {# Окно выбора файла открывает только кнопка: подпись и имя файла — обычный текст. #}
-          <div class="file{% if chosen_type == "components" %} divided{% endif %}">
+          <div class="file{% if chosen_type != "models" %} divided{% endif %}">
             <h3 class="caption">{% if chosen_type == "models" %}Файл модели{% elif chosen_type == "components" %}Основа{% else %}Модель{% endif %}</h3>
-            <input type="file" class="visually-hidden" aria-label="Файл модели" name="stl" id="import-stl" accept=".stl"{% if chosen_type == "models" %} required{% endif %} autofocus
+            <input type="file" class="visually-hidden" aria-label="Файл модели" name="stl" id="import-stl" accept=".stl"{% if chosen_type == "models" %} required autofocus{% endif %}
                    data-batch-url="{% url 'library:resource_import_batch' %}?type={{ chosen_type }}"
                    data-item-url="{% url 'library:resource_import_item' %}"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
@@ -97,7 +83,7 @@
             {# Модель из каталога уходит на сервер номером: событие pick отправляет его на ту же проверку, что и файл. #}
             <input type="hidden" name="model_id" id="import-model-id"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="pick" hx-indicator="#import-checking">
-            <div class="empty file-pick-box"><p>Модель не выбрана.</p><div class="actions centered"><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="model">{% include "library/_icon.html" with icon="view" %}Выбрать из каталога</button></div></div>
+            <div class="empty file-pick-box"><p>Модель не выбрана.</p><div class="actions centered"><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="model">{% include "library/_icon.html" with icon="replace" %}Выбрать из каталога</button></div></div>
             {% endif %}
           </div>
           {# Отчёты о моделях сервер присылает сюда вне основной области ответа: каждый стоит под своим полем. #}
@@ -109,7 +95,7 @@
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
             <input type="hidden" name="cutter_model_id" id="import-cutter-model-id"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="pick" hx-indicator="#import-checking">
-            <div class="empty file-pick-box"><p>Вырез не выбран.</p><div class="actions centered"><label for="import-cutter" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="cutter">{% include "library/_icon.html" with icon="view" %}Выбрать из каталога</button></div></div>
+            <div class="empty file-pick-box"><p>Вырез не выбран.</p><div class="actions centered"><label for="import-cutter" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="cutter">{% include "library/_icon.html" with icon="replace" %}Выбрать из каталога</button></div></div>
           </div>
           <div id="import-cutter-report"></div>
           <input type="file" name="cutter_preview" id="import-cutter-preview" hidden>
@@ -117,8 +103,8 @@
           <input type="file" name="preview" id="import-preview" hidden>
           <p class="muted htmx-indicator" id="import-checking" role="status">Проверяем модель…</p>
         </div>
-        {# Окно компонента открывается сразу целиком: с просмотром, тегами и кнопками. #}
-        <div class="panel stage"{% if chosen_type != "components" %} hidden{% endif %}>
+        {# Окно компонента открывается сразу целиком: с просмотром и кнопками. #}
+        <div class="panel stage"{% if chosen_type == "models" %} hidden{% endif %}>
           <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра" hidden>
             <button type="button" data-model="model" class="on">Модель</button>
             <button type="button" data-model="cutter">Вырез</button>
@@ -126,8 +112,7 @@
           <div id="import-viewer" class="viewer"></div>
           <p class="muted" id="import-viewer-status"></p>
         </div>
-        {# Отметки тегов в фильтрах списка к новому компоненту не относятся. #}
-        <div id="import-details" class="panel">{% if chosen_type == "components" %}{% include "library/_import_fields.html" with chosen_tags="" %}{% endif %}</div>
+        <div id="import-details" class="panel">{% if chosen_type != "models" %}{% include "library/_import_fields.html" %}{% endif %}</div>
       </form>
     </dialog>
     {% endif %}
