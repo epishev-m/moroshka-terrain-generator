@@ -309,7 +309,7 @@ def resource_detail(request, pk):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete", "set_cutter", "remove_cutter", "delete_cutter"):
+        if action not in ("update", "delete", "set_cutter", "remove_cutter", "delete_cutter", "detach_module"):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
@@ -321,6 +321,8 @@ def resource_detail(request, pk):
                 services.remove_cutter(pk)
             elif action == "delete_cutter":
                 services.delete_module_cutter(pk)
+            elif action == "detach_module":
+                services.detach_module(pk, post.get("module_id"))
             else:
                 properties = dict(
                     name=post.get("name"),

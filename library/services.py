@@ -448,6 +448,17 @@ def remove_cutter(module_id):
     return module
 
 
+@transaction.atomic
+def detach_module(cutter_id, module_id):
+    """Отвязать модуль из карточки выреза. Модуль с другим вырезом не меняется."""
+    module = _chosen(Resource, module_id, "Модуль не найден.")
+    if module.cutter_id != cutter_id:
+        raise LibraryError("Модуль уже не привязан к этому вырезу.")
+    module.cutter = None
+    module.save()
+    return module
+
+
 def add_missing_preview(resource_id, preview_png):
     """Сохранить превью ресурсу, у которого его нет. Имеющееся превью не меняется."""
     _require_preview(preview_png)

@@ -312,6 +312,42 @@ class CutterPageTests(CutterCase):
         self.assertIsNone(module.cutter)
         self.assertEqual(Resource.objects.filter(kind=Resource.Kind.CUTTER).count(), 2)
 
+    def test_cutter_card_lists_modules_and_detaches_one(self):
+        first = self.make()
+        first.description = "Рамка под плитку"
+        first.save()
+        cutter = first.cutter
+        second = self.make(cutter=None, name="Вторая рамка", allow_duplicate=True)
+        services.set_cutter(second.pk, cutter.pk)
+
+        card = self.card(cutter).content.decode()
+        start = card.index('<div class="linked-modules">')
+        block = card[start:card.index('<div class="panel stage">')]
+        self.assertLess(card.index("?mode=delete"), start)
+        self.assertIn("<dd>Рамка</dd>", block)
+        self.assertIn("<dd>Рамка под плитку</dd>", block)
+        self.assertEqual(block.count("<dt>Описание</dt>"), 1)
+        self.assertNotIn("<input", block)
+        for module in (first, second):
+            self.assertIn(f'href="{reverse("library:resource_detail", args=[module.pk])}"', block)
+            self.assertIn(f'name="module_id" value="{module.pk}"', block)
+
+        url = reverse("library:resource_detail", args=[cutter.pk])
+        self.assertRedirects(self.post_card(cutter, "detach_module", module_id=first.pk), url)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertIsNone(first.cutter)
+        self.assertEqual(second.cutter, cutter)
+
+        other = self.make_cutter()
+        services.set_cutter(first.pk, other.pk)
+        self.assertContains(
+            self.post_card(cutter, "detach_module", module_id=first.pk),
+            "Модуль уже не привязан к этому вырезу. Ресурс не изменён.",
+        )
+        first.refresh_from_db()
+        self.assertEqual(first.cutter, other)
+
     def test_delete_confirmations_name_what_stays(self):
         module = self.make()
         self.assertContains(self.card(module, mode="delete"), "Вырез «Рамка — вырез» останется в каталоге.")

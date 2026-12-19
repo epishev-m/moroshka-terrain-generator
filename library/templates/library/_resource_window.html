@@ -98,11 +98,29 @@
       {% endif %}
       {% if resource.is_cutter %}
       <div class="file divided">
-        <h3 class="caption">Модули</h3>
+        <h3 class="caption">Привязанные модули <span class="hint" tabindex="0" role="note" aria-label="Модули, перед установкой которых из плитки вычитают этот вырез. Привязать вырез можно в карточке модуля." data-tip="Модули, перед установкой которых из плитки вычитают этот вырез. Привязать вырез можно в карточке модуля."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
       </div>
       <div>
+        {% if cutter_error %}<p class="alert" role="alert">{{ cutter_error.message }} Ресурс не изменён.</p>{% endif %}
         {% if resource.modules.all %}
-        <ul class="related">{% for module in resource.modules.all %}<li><a class="link" href="{% url 'library:resource_detail' module.pk %}">{{ module.name }}</a></li>{% endfor %}</ul>
+        {# Кнопка модуля передаёт его номер, действие у всех модулей одно. #}
+        <input type="hidden" form="resource-actions" name="action" value="detach_module">
+        <div class="linked-modules">
+          {% for module in resource.modules.all %}
+          <div class="linked-module">
+            <dl class="facts aligned">
+              <dt>Название</dt>
+              <dd>{{ module.name }}</dd>
+              {% if module.description %}<dt>Описание</dt>
+              <dd>{{ module.description }}</dd>{% endif %}
+            </dl>
+            <div class="actions">
+              <a class="button with-icon" href="{% url 'library:resource_detail' module.pk %}" title="Открыть карточку модуля">{% include "library/_icon.html" with icon="view" %}Открыть</a>
+              <button form="resource-actions" name="module_id" value="{{ module.pk }}" class="with-icon" title="Модуль останется в каталоге без выреза">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
         {% else %}
         <p class="muted">Вырез не привязан ни к одному модулю. Привязать его можно в карточке модуля.</p>
         {% endif %}

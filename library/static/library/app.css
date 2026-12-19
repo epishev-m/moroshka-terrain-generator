@@ -339,6 +339,8 @@ a.button.danger:hover { border-color: var(--alert-text); }
 .actions a { color: var(--accent-text); }
 .actions a:hover { text-decoration: underline; }
 .related { margin: 10px 0 0; padding-left: 20px; line-height: 1.6; }
+.linked-module .facts { margin-bottom: 0; }
+.linked-module + .linked-module { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); }
 .tags { list-style: none; margin: 0; padding: 0; }
 .tags li { padding: 7px 0; border-top: 1px solid var(--chip); }
