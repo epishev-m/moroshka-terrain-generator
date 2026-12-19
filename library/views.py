@@ -17,8 +17,8 @@ from django.views.decorators.http import require_POST
 import geometry
 
 from . import services
-from .models import CatalogType, Collection, Resource, Tag, TagGroup, TechnicalGroup
-from .services import DuplicateSTL, LibraryError
+from .models import CatalogType, Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
+from .services import DuplicateSTL, LibraryError, ModelSource
 
 NO_COLLECTION = "none"
 
@@ -29,6 +29,13 @@ ADMIN_SECTIONS = [
     ("library:admin_users", "Пользователи"),
 ]
 
+# Связанные записи, которые нужны карточкам выдачи и окну карточки.
+RELATED = {
+    CatalogType.PRODUCTS: (("model", "technical_group"), ("tags__group", "collections")),
+    CatalogType.MODELS: ((), ("tags__group",)),
+    CatalogType.MODULES: (("model", "cutter"), ("tags__group",)),
+}
+
 
 def home(request):
     return render(request, "library/home.html", {"summary": services.library_summary()})
@@ -38,39 +45,53 @@ def _ids(values):
     return sorted({int(value) for value in values if value.isdecimal()})
 
 
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _catalog_nav(chosen_type=""):
     """Пункт «Каталог» в меню и список типов под ним, общий для всех страниц каталога."""
     return {"crumb": "Каталог", "types": CatalogType.choices, "chosen_type": chosen_type}
+
+
+def _list_url(catalog_type):
+    return f"{reverse('library:catalog')}?type={catalog_type}"
+
+
+def _with_related(queryset, catalog_type):
+    selected, prefetched = RELATED[catalog_type]
+    return queryset.select_related(*selected).prefetch_related(*prefetched)
 
 
 def _catalog_context(request, chosen_type, params):
     """Список ресурсов одного типа с поиском и отметками фильтров из params."""
     query = params.get("q", "").strip()
     tag_ids = _ids(params.getlist("tag"))
-    # Группы и коллекции относятся к плиткам: без плиток в выдаче их нет в панели и в запросе.
-    tile_filters = chosen_type == CatalogType.MODELS
-    group_ids = _ids(params.getlist("group")) if tile_filters else []
-    collection_ids = _ids(params.getlist("collection")) if tile_filters else []
-    without_collection = tile_filters and NO_COLLECTION in params.getlist("collection")
+    # Группы и коллекции относятся к изделиям: на других вкладках их нет ни в панели, ни в запросе.
+    product_filters = chosen_type == CatalogType.PRODUCTS
+    group_ids = _ids(params.getlist("group")) if product_filters else []
+    collection_ids = _ids(params.getlist("collection")) if product_filters else []
+    without_collection = product_filters and NO_COLLECTION in params.getlist("collection")
 
     resources = services.find_resources(
-        catalog_type=chosen_type,
+        chosen_type,
         query=query,
         technical_group_ids=group_ids,
         collection_ids=collection_ids,
         without_collection=without_collection,
         tag_ids=tag_ids,
     )
-    page_url = reverse("library:catalog")
     return {
         **_catalog_nav(chosen_type),
         "title": CatalogType(chosen_type).label,
-        "page_url": page_url,
-        "import_kind": services.CATALOG_KIND[chosen_type],
-        "reset_url": f"{page_url}?type={chosen_type}",
-        "resources": resources.select_related("technical_group").prefetch_related("tags"),
+        "page_url": reverse("library:catalog"),
+        "reset_url": _list_url(chosen_type),
+        "resources": _with_related(resources, chosen_type),
         "query": query,
-        "tile_filters": tile_filters,
+        "product_filters": product_filters,
         "chosen_groups": set(group_ids),
         "chosen_collections": set(collection_ids),
         "chosen_tags": set(tag_ids),
@@ -112,45 +133,99 @@ def catalog(request):
     return response
 
 
-def _uploaded_stl(request):
-    upload = request.FILES.get("stl")
+def model_picker(request):
+    """Список моделей для окна выбора: поиск и теги вкладки «Модели»."""
+    query = request.GET.get("q", "").strip()
+    tag_ids = _ids(request.GET.getlist("tag"))
+    models = services.find_resources(CatalogType.MODELS, query=query, tag_ids=tag_ids)
+    context = {"models": models, "filtered": bool(query or tag_ids)}
+    return render(request, "library/_picker_results.html", context)
+
+
+# Имена полей формы для ссылки на модель: файл, превью, модель из каталога, согласие на дубликат.
+SOURCE_FIELDS = {
+    "model": ("stl", "preview", "model_id", "allow_duplicate"),
+    "cutter": ("cutter", "cutter_preview", "cutter_model_id", "cutter_allow_duplicate"),
+}
+
+
+def _source(request, fields="model", label=""):
+    """Откуда форма берёт модель: из каталога или из приложенного файла. Без обоих — None."""
+    file_field, preview_field, id_field, allow_field = SOURCE_FIELDS[fields]
+    model_id = request.POST.get(id_field, "").strip()
+    if model_id:
+        return ModelSource(model_id=model_id, label=label)
+    upload = request.FILES.get(file_field)
     if upload is None:
-        raise LibraryError("Выберите файл STL.")
-    return upload.name, upload.read()
+        return None
+    preview = request.FILES.get(preview_field)
+    return ModelSource(
+        check=services.check_stl(upload.read(), label),
+        stl_name=upload.name,
+        preview_png=preview.read() if preview else b"",
+        allow_duplicate=request.POST.get(allow_field) == "1",
+        label=label,
+    )
 
 
-def _uploaded_cutter(request):
-    """Имя и проверка выреза из формы импорта. Вырез прикладывают только к модулю."""
-    upload = request.FILES.get("cutter")
-    if upload is None or request.POST.get("kind") != Resource.Kind.ELEMENT:
-        return "", None
-    return upload.name, services.check_cutter(upload.read())
+def _model_facts(model):
+    return {
+        "model": model,
+        "file_name": model.stl_original_name,
+        "size_mm": model.size_mm,
+        "triangle_count": model.geometry_report.get("triangle_count"),
+        "passed": model.geometry_passed,
+        "warnings": model.geometry_warnings,
+        "duplicates": [],
+    }
 
 
-def _shown_name(request, field):
-    upload = request.FILES.get(field)
-    return upload.name if upload else ""
+def _check_facts(check, file_name):
+    return {
+        "model": None,
+        "file_name": file_name,
+        "size_mm": check.report.size_mm,
+        "triangle_count": check.report.triangle_count,
+        "passed": geometry.passed_checks(check.report.warnings),
+        "warnings": [geometry.warning_text(w.code, w.count) for w in check.report.warnings],
+        "duplicates": check.duplicates,
+    }
 
 
-def _warning_texts(check):
-    return [geometry.warning_text(w.code, w.count) for w in check.report.warnings]
+def _source_facts(source):
+    """Данные модели для показа до сохранения: выбранной из каталога или проверенного файла."""
+    if source is None:
+        return None
+    if source.check is not None:
+        return _check_facts(source.check, source.stl_name)
+    model = StlModel.objects.filter(pk=_int(source.model_id)).first()
+    if model is None:
+        raise LibraryError(f"{source.label}Выбранная модель не найдена.")
+    return _model_facts(model)
 
 
-def _import_details(request, check=None, error=None, name=None, cutter=None, cutter_title=None):
-    """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
+def _posted_type(request):
+    catalog_type = request.POST.get("type", "")
+    if catalog_type not in CatalogType.values:
+        raise Http404("Неизвестный тип ресурса.")
+    return CatalogType(catalog_type)
+
+
+def _import_details(request, catalog_type, part=None, cutter=None, error=None, name=None):
+    """Часть окна импорта под выбором модели: итог проверки и поля ресурса."""
     post = request.POST
-    context = {"check": check, "error": error, "values": post}
-    if check:
+    context = {
+        "chosen_type": catalog_type,
+        "part": part,
+        "cutter": cutter,
+        "error": error,
+        "values": post,
+        # На вкладке «Модели» дубликат открывают, изделию и модулю его можно назначить.
+        "use_existing": catalog_type != CatalogType.MODELS,
+    }
+    if part:
         context.update(
             name=post.get("name", "") if name is None else name,
-            file_name=_shown_name(request, "stl"),
-            cutter_file_name=_shown_name(request, "cutter"),
-            warnings=_warning_texts(check),
-            passed=geometry.passed_checks(check.report.warnings),
-            cutter_passed=geometry.passed_checks(cutter.report.warnings) if cutter else [],
-            cutter=cutter,
-            cutter_title=post.get("cutter_title", "") if cutter_title is None else cutter_title,
-            cutter_warnings=_warning_texts(cutter) if cutter else [],
             tag_groups=TagGroup.objects.prefetch_related("tags"),
             groups=TechnicalGroup.objects.prefetch_related("collections"),
             chosen_tags=set(post.getlist("tags")),
@@ -159,46 +234,58 @@ def _import_details(request, check=None, error=None, name=None, cutter=None, cut
     return render(request, "library/_import_details.html", context)
 
 
+def _import_sources(request, catalog_type, found):
+    """Источники модели и выреза из формы импорта. Уже разобранное копится в found для показа при отказе."""
+    found["source"] = _source(request)
+    found["part"] = _source_facts(found["source"])
+    if catalog_type == CatalogType.MODELS and (found["source"] is None or found["source"].check is None):
+        raise LibraryError("Выберите файл STL.")
+    if found["part"] is None:
+        raise LibraryError("Укажите модель: загрузите файл STL или выберите модель из каталога.")
+    if catalog_type == CatalogType.MODULES:
+        found["cutter_source"] = _source(request, "cutter", services.CUTTER_LABEL)
+        found["cutter"] = _source_facts(found["cutter_source"])
+
+
 @require_POST
 def resource_import_check(request):
+    """Проверка выбранного до сохранения: файла или модели из каталога, у модуля — ещё и выреза."""
+    catalog_type = _posted_type(request)
+    found = {}
+    error = None
     try:
-        file_name, stl_bytes = _uploaded_stl(request)
-        check = services.check_stl(stl_bytes)
-    except LibraryError as error:
-        return _import_details(request, error=error)
-    # Проверку запускает и выбор выреза. Тогда название уже могли поправить, его не трогаем.
-    cutter_chosen = request.headers.get("HX-Trigger") == "import-cutter"
-    name = None if cutter_chosen else PurePath(file_name).stem
-    try:
-        cutter_file, cutter = _uploaded_cutter(request)
-    except LibraryError as error:
-        return _import_details(request, check, error, name=name)
-    # Название выреза берётся из имени его файла только при выборе этого файла.
-    cutter_title = PurePath(cutter_file).stem if cutter_chosen else None
-    return _import_details(request, check, name=name, cutter=cutter, cutter_title=cutter_title)
+        _import_sources(request, catalog_type, found)
+    except LibraryError as failure:
+        error = failure
+    # Название подставляется только при выборе самой модели: к выбору выреза его уже могли поправить.
+    trigger = request.headers.get("HX-Trigger")
+    name = None
+    if found.get("part") and trigger == "import-stl":
+        name = PurePath(found["source"].stl_name).stem
+    elif found.get("part") and trigger == "import-model-id" and not request.POST.get("name", "").strip():
+        name = found["part"]["model"].name
+    return _import_details(request, catalog_type, found.get("part"), found.get("cutter"), error, name)
 
 
-def _import_from_request(request, check, file_name, name, cutter=None, cutter_name=""):
+def _create(request, catalog_type, source, cutter_source, name):
     post = request.POST
-    preview = request.FILES.get("preview")
-    cutter_preview = request.FILES.get("cutter_preview")
-    return services.import_resource(
-        check,
-        kind=post.get("kind"),
-        stl_name=file_name,
-        preview_png=preview.read() if preview else b"",
-        name=name,
-        description=post.get("description", ""),
-        tag_ids=post.getlist("tags"),
-        technical_group_id=post.get("technical_group_id"),
-        collection_ids=post.getlist("collections"),
-        allow_duplicate=post.get("allow_duplicate") == "1",
-        cutter_check=cutter,
-        cutter_name=cutter_name,
-        cutter_preview_png=cutter_preview.read() if cutter_preview else b"",
-        cutter_title=post.get("cutter_title", ""),
-        cutter_description=post.get("cutter_description", ""),
-    )
+    common = dict(name=name, description=post.get("description", ""), tag_ids=post.getlist("tags"))
+    if catalog_type == CatalogType.MODELS:
+        return services.import_model(
+            source.check,
+            stl_name=source.stl_name,
+            preview_png=source.preview_png,
+            allow_duplicate=source.allow_duplicate,
+            **common,
+        )
+    if catalog_type == CatalogType.PRODUCTS:
+        return services.create_product(
+            source=source,
+            technical_group_id=post.get("technical_group_id"),
+            collection_ids=post.getlist("collections"),
+            **common,
+        )
+    return services.create_module(source=source, cutter_source=cutter_source, **common)
 
 
 @require_POST
@@ -207,27 +294,27 @@ def resource_import(request):
 
     Сама форма — окно на странице каталога.
     """
+    catalog_type = _posted_type(request)
+    found = {}
     try:
-        file_name, stl_bytes = _uploaded_stl(request)
-        check = services.check_stl(stl_bytes)
-    except LibraryError as error:
-        return _import_details(request, error=error)
-    cutter = None
-    try:
-        cutter_name, cutter = _uploaded_cutter(request)
-        resource = _import_from_request(
-            request, check, file_name, request.POST.get("name"), cutter, cutter_name
+        _import_sources(request, catalog_type, found)
+        resource = _create(
+            request, catalog_type, found["source"], found.get("cutter_source"), request.POST.get("name")
         )
     except LibraryError as error:
-        return _import_details(request, check, error, cutter=cutter)
+        return _import_details(request, catalog_type, found.get("part"), found.get("cutter"), error)
     response = HttpResponse()
-    response["HX-Redirect"] = reverse("library:resource_detail", args=[resource.pk])
+    response["HX-Redirect"] = resource.get_absolute_url()
     return response
 
 
 def resource_import_batch(request):
     """Общие свойства для нескольких файлов. Сами файлы браузер отправляет по одному."""
+    chosen_type = request.GET.get("type", "")
+    if chosen_type not in CatalogType.values:
+        raise Http404("Неизвестный тип ресурса.")
     context = {
+        "chosen_type": chosen_type,
         "tag_groups": TagGroup.objects.prefetch_related("tags"),
         "groups": TechnicalGroup.objects.prefetch_related("collections"),
     }
@@ -236,22 +323,24 @@ def resource_import_batch(request):
 
 @require_POST
 def resource_import_item(request):
-    """Один файл из нескольких. Ответ — итог для его строки в списке файлов."""
+    """Один файл из нескольких. Ответ — итог для его строки в списке файлов.
+
+    Файл становится моделью, на вкладках изделий и модулей — ещё и ресурсом со ссылкой на неё.
+    """
+    catalog_type = _posted_type(request)
     context = {}
-    check = None
+    source = None
     try:
-        file_name, stl_bytes = _uploaded_stl(request)
-        check = services.check_stl(stl_bytes)
-        resource = _import_from_request(request, check, file_name, PurePath(file_name).stem)
+        source = _source(request)
+        if source is None or source.check is None:
+            raise LibraryError("Выберите файл STL.")
+        resource = _create(request, catalog_type, source, None, PurePath(source.stl_name).stem)
     except DuplicateSTL:
-        context["duplicates"] = check.duplicates
+        context["duplicates"] = source.check.duplicates
     except LibraryError as error:
         context["error"] = error
     else:
-        context.update(
-            resource=resource,
-            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
-        )
+        context.update(resource=resource, warnings=_check_facts(source.check, "")["warnings"])
     return render(request, "library/_import_item.html", context)
 
 
@@ -264,145 +353,221 @@ def _edit_fields(resource, post=None):
             "chosen_tags": set(post.getlist("tags")),
             "chosen_collections": set(post.getlist("collections")),
         }
+    product = resource.catalog_type == CatalogType.PRODUCTS
     return {
         "name": resource.name,
         "values": {
             "description": resource.description,
-            "technical_group_id": str(resource.technical_group_id or ""),
-            "cutter_title": resource.cutter.name if resource.cutter else "",
-            "cutter_description": resource.cutter.description if resource.cutter else "",
+            "technical_group_id": str(resource.technical_group_id) if product else "",
         },
         "chosen_tags": {str(tag.pk) for tag in resource.tags.all()},
-        "chosen_collections": {str(collection.pk) for collection in resource.collections.all()},
+        "chosen_collections": (
+            {str(collection.pk) for collection in resource.collections.all()} if product else set()
+        ),
     }
 
 
-def resource_detail(request, pk):
-    """Карточка ресурса — окно поверх списка его типа, устроенное как окно импорта.
-
-    Свойства правятся прямо в окне. Новый файл, выбранный в окне, заменяет STL
-    тем же сохранением. Режим из адреса открывает подтверждение
-    удаления или выбор выреза.
-    """
-    resources = Resource.objects.select_related("technical_group", "cutter").prefetch_related(
-        "tags__group", "collections", "modules"
-    )
-    resource = get_object_or_404(resources, pk=pk)
-    mode = request.GET.get("mode", "")
-    draft = error = cutter_error = None
-    if request.method == "POST":
-        post = request.POST
-        action = post.get("action")
-        if action not in ("update", "delete", "set_cutter", "remove_cutter", "delete_cutter", "detach_module"):
-            return HttpResponseBadRequest("Неизвестное действие.")
-        try:
-            if action == "delete":
-                services.delete_resource(pk)
-                return redirect(f"{reverse('library:catalog')}?type={resource.catalog_type}")
-            if action == "set_cutter":
-                services.set_cutter(pk, post.get("cutter_id"))
-            elif action == "remove_cutter":
-                services.remove_cutter(pk)
-            elif action == "delete_cutter":
-                services.delete_module_cutter(pk)
-            elif action == "detach_module":
-                services.detach_module(pk, post.get("module_id"))
-            else:
-                properties = dict(
-                    name=post.get("name"),
-                    description=post.get("description", ""),
-                    tag_ids=post.getlist("tags"),
-                    technical_group_id=post.get("technical_group_id"),
-                    collection_ids=post.getlist("collections"),
-                    cutter_title=post.get("cutter_title"),
-                    cutter_description=post.get("cutter_description", ""),
-                )
-                upload = request.FILES.get("stl")
-                if upload:
-                    preview = request.FILES.get("preview")
-                    services.replace_stl(
-                        pk,
-                        services.check_stl(upload.read()),
-                        stl_name=upload.name,
-                        preview_png=preview.read() if preview else b"",
-                        properties=properties,
-                    )
-                else:
-                    services.update_resource(pk, **properties)
-        except Resource.DoesNotExist:
-            raise Http404("Ресурс не найден.") from None
-        except LibraryError as failure:
-            if action == "update":
-                mode, draft, error = "", post, failure
-            else:
-                mode, cutter_error = ("set_cutter" if action == "set_cutter" else ""), failure
-        else:
-            if post.get("then") == "close":
-                # Сохранение по вопросу при закрытии окна: дальше список, а не карточка.
-                saved_type = Resource.objects.get(pk=pk).catalog_type
-                return redirect(f"{reverse('library:catalog')}?type={saved_type}")
-            return redirect("library:resource_detail", pk=pk)
+def _card(request, resource, shown, draft=None, **context):
+    """Карточка ресурса — окно поверх списка его типа, устроенное как окно импорта."""
     context = {
         # Под окном лежит список без фильтров: закрытие окна ведёт на него же.
         **_catalog_context(request, resource.catalog_type, QueryDict()),
         **_filter_lists(),
-        **_file_facts(request, resource),
+        "resource": resource,
+        # Модель в окне просмотра: сама модель, модель изделия или деталь модуля.
+        "shown": shown,
         # Поля окна лежат отдельно: у фильтров списка свои отметки тегов и коллекций.
         "form": _edit_fields(resource, draft),
-        "mode": mode,
-        "error": error,
-        "cutter_error": cutter_error,
+        **context,
     }
-    if mode == "set_cutter":
-        context["cutters"] = services.find_resources(catalog_type=CatalogType.CUTTERS)
     return render(request, "library/catalog.html", context)
 
 
-def _file_facts(request, resource, check=None, file_error=None):
-    """Данные файла для карточки: текущего или проверенного на замену."""
+def _after_save(request, resource):
+    if request.POST.get("then") == "close":
+        # Сохранение по вопросу при закрытии окна: дальше список, а не карточка.
+        return redirect(_list_url(resource.catalog_type))
+    return redirect(resource.get_absolute_url())
+
+
+def _properties(post):
+    return dict(
+        name=post.get("name"),
+        description=post.get("description", ""),
+        tag_ids=post.getlist("tags"),
+    )
+
+
+def model_detail(request, pk):
+    """Карточка модели. Свойства правятся прямо в окне, новый файл заменяет STL тем же сохранением."""
+    model = get_object_or_404(_with_related(StlModel.objects.all(), CatalogType.MODELS), pk=pk)
+    mode = request.GET.get("mode", "")
+    draft = error = None
+    if request.method == "POST":
+        post = request.POST
+        action = post.get("action")
+        if action not in ("update", "delete"):
+            return HttpResponseBadRequest("Неизвестное действие.")
+        try:
+            if action == "delete":
+                services.delete_model(pk)
+                return redirect(_list_url(CatalogType.MODELS))
+            upload = request.FILES.get("stl")
+            if upload:
+                preview = request.FILES.get("preview")
+                services.replace_stl(
+                    pk,
+                    services.check_stl(upload.read()),
+                    stl_name=upload.name,
+                    preview_png=preview.read() if preview else b"",
+                    properties=_properties(post),
+                )
+            else:
+                services.update_model(pk, **_properties(post))
+        except StlModel.DoesNotExist:
+            raise Http404("Модель не найдена.") from None
+        except LibraryError as failure:
+            # Отказ в удалении показывает то же окно подтверждения: в нём список зависимостей.
+            if action == "delete":
+                mode = "delete"
+            else:
+                mode, draft, error = "", post, failure
+        else:
+            return _after_save(request, model)
+    return _card(request, model, model, draft, mode=mode, error=error, **_file_facts(request, model))
+
+
+def _file_facts(request, model, check=None, file_error=None):
+    """Данные файла для карточки модели: текущего или проверенного на замену."""
+    context = {
+        "check": check,
+        "file_error": file_error,
+        # Замена меняет геометрию у всех, кто ссылается на модель: их называем до сохранения.
+        "usage": services.model_usage(model.pk),
+    }
     if check:
-        facts = {
-            "file_name": _shown_name(request, "stl"),
-            "size_mm": check.report.size_mm,
-            "triangle_count": check.report.triangle_count,
-            "passed": geometry.passed_checks(check.report.warnings),
-            "warnings": _warning_texts(check),
-            "same_file": check.sha256 == resource.stl_sha256,
-            "duplicates": [d for d in check.duplicates if d.pk != resource.pk],
-        }
+        upload = request.FILES.get("stl")
+        facts = _check_facts(check, upload.name if upload else "")
+        facts["duplicates"] = [d for d in check.duplicates if d.pk != model.pk]
+        context["same_file"] = check.sha256 == model.stl_sha256
     else:
-        facts = {
-            "file_name": resource.stl_original_name,
-            "size_mm": (resource.size_x_mm, resource.size_y_mm, resource.size_z_mm),
-            "triangle_count": resource.geometry_report.get("triangle_count"),
-            "passed": resource.geometry_passed,
-            "warnings": resource.geometry_warnings,
-        }
-    return {"resource": resource, "check": check, "file_error": file_error, **facts}
+        facts = _model_facts(model)
+    return {**context, "facts": facts, "file_name": facts["file_name"]}
 
 
 @require_POST
-def resource_replace_check(request, pk):
-    """Проверка файла, выбранного в карточке на замену. Ресурс не меняется."""
-    resource = get_object_or_404(Resource, pk=pk)
+def model_replace_check(request, pk):
+    """Проверка файла, выбранного в карточке на замену. Модель не меняется."""
+    model = get_object_or_404(StlModel, pk=pk)
     check = error = None
     try:
-        _, stl_bytes = _uploaded_stl(request)
-        check = services.check_stl(stl_bytes)
+        upload = request.FILES.get("stl")
+        if upload is None:
+            raise LibraryError("Выберите файл STL.")
+        check = services.check_stl(upload.read())
     except LibraryError as failure:
         error = failure
-    return render(request, "library/_resource_file_check.html", _file_facts(request, resource, check, error))
+    context = {"resource": model, **_file_facts(request, model, check, error)}
+    return render(request, "library/_resource_file_check.html", context)
 
 
-def resource_model(request, pk):
+@require_POST
+def link_check(request):
+    """Проверка файла, загруженного в карточке изделия или модуля вместо текущей модели."""
+    slot = "cutter" if request.POST.get("slot") == "cutter" else "model"
+    context = {"slot": slot}
+    try:
+        upload = request.FILES.get("stl")
+        if upload is None:
+            raise LibraryError("Выберите файл STL.")
+        check = services.check_stl(upload.read(), services.CUTTER_LABEL if slot == "cutter" else "")
+        context["facts"] = _check_facts(check, upload.name)
+    except LibraryError as failure:
+        context["error"] = failure
+    return render(request, "library/_link_report.html", context)
+
+
+def _linked_detail(request, pk, catalog_type):
+    """Карточка изделия или модуля: свои свойства и блоки моделей, на которые ресурс ссылается.
+
+    Модель меняют выбором из каталога или загрузкой файла, вырез модуля можно отвязать.
+    Отвязать модель изделия или детали нельзя: такого действия нет.
+    """
+    is_module = catalog_type == CatalogType.MODULES
+    entity = Module if is_module else Product
+    resource = get_object_or_404(_with_related(entity.objects.all(), catalog_type), pk=pk)
+    mode = request.GET.get("mode", "")
+    draft = error = link_error = None
+    if request.method == "POST":
+        post = request.POST
+        action = post.get("action")
+        if action not in ("update", "delete", "set_link") + (("remove_cutter",) if is_module else ()):
+            return HttpResponseBadRequest("Неизвестное действие.")
+        try:
+            if action == "delete":
+                (services.delete_module if is_module else services.delete_product)(pk)
+                return redirect(_list_url(catalog_type))
+            if action == "set_link":
+                to_cutter = is_module and post.get("slot") == "cutter"
+                source = _source(request, label=services.CUTTER_LABEL if to_cutter else "")
+                if to_cutter:
+                    services.set_module_cutter(pk, source)
+                elif is_module:
+                    services.set_module_model(pk, source)
+                else:
+                    services.set_product_model(pk, source)
+            elif action == "remove_cutter":
+                services.remove_module_cutter(pk)
+            elif is_module:
+                services.update_module(pk, **_properties(post))
+            else:
+                services.update_product(
+                    pk,
+                    technical_group_id=post.get("technical_group_id"),
+                    collection_ids=post.getlist("collections"),
+                    **_properties(post),
+                )
+        except entity.DoesNotExist:
+            raise Http404("Ресурс не найден.") from None
+        except LibraryError as failure:
+            mode = ""
+            if action == "update":
+                draft, error = post, failure
+            else:
+                link_error = failure
+        else:
+            return _after_save(request, resource)
+    cutter = resource.cutter if is_module else None
+    return _card(
+        request,
+        resource,
+        resource.model,
+        draft,
+        mode=mode,
+        error=error,
+        link_error=link_error,
+        model_facts=_model_facts(resource.model),
+        cutter_facts=_model_facts(cutter) if cutter else None,
+    )
+
+
+def product_detail(request, pk):
+    return _linked_detail(request, pk, CatalogType.PRODUCTS)
+
+
+def module_detail(request, pk):
+    return _linked_detail(request, pk, CatalogType.MODULES)
+
+
+def model_file(request, pk):
     """Модель для 3D-просмотра. Скачивание исходного файла идёт по своему адресу."""
-    resource = get_object_or_404(Resource, pk=pk)
-    return FileResponse(resource.stl.open("rb"), content_type="model/stl")
+    model = get_object_or_404(StlModel, pk=pk)
+    return FileResponse(model.stl.open("rb"), content_type="model/stl")
 
 
-def resource_preview(request, pk):
-    """Превью ресурса. POST принимает превью от карточки, если его ещё нет."""
-    resource = get_object_or_404(Resource, pk=pk)
+def model_preview(request, pk):
+    """Превью модели. POST принимает превью от карточки, если его ещё нет."""
+    model = get_object_or_404(StlModel, pk=pk)
     if request.method == "POST":
         upload = request.FILES.get("preview")
         try:
@@ -410,26 +575,19 @@ def resource_preview(request, pk):
         except LibraryError as error:
             return HttpResponseBadRequest(error.message)
         return HttpResponse(status=204)
-    if not resource.preview:
-        raise Http404("У ресурса нет превью.")
-    return FileResponse(resource.preview.open("rb"), content_type="image/png")
+    if not model.preview:
+        raise Http404("У модели нет превью.")
+    return FileResponse(model.preview.open("rb"), content_type="image/png")
 
 
-def resource_download(request, pk):
-    resource = get_object_or_404(Resource, pk=pk)
+def model_download(request, pk):
+    model = get_object_or_404(StlModel, pk=pk)
     return FileResponse(
-        resource.stl.open("rb"),
+        model.stl.open("rb"),
         as_attachment=True,
-        filename=resource.stl_original_name,
+        filename=model.stl_original_name,
         content_type="model/stl",
     )
-
-
-def _int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _admin(request, title, body, load, actions=None):
@@ -492,7 +650,7 @@ def admin_groups(request):
     def load(mode, mode_id):
         groups = TechnicalGroup.objects.annotate(
             collection_count=Count("collections", distinct=True),
-            tile_count=Count("tiles", distinct=True),
+            product_count=Count("products", distinct=True),
         )
         related = []
         record = None
@@ -522,13 +680,13 @@ def admin_groups(request):
 def admin_collections(request):
     def load(mode, mode_id):
         collections = Collection.objects.select_related("technical_group").annotate(
-            tile_count=Count("tiles")
+            product_count=Count("products")
         )
         related = []
         record = None
         if mode in ("view", "edit", "delete"):
             record = collections.filter(pk=mode_id).first()
-            related = [f"Плитка «{tile.name}»" for tile in Resource.objects.filter(collections=mode_id)]
+            related = [f"Изделие «{product.name}»" for product in Product.objects.filter(collections=mode_id)]
         return {
             "collections": collections,
             "record": record,
@@ -556,13 +714,13 @@ def admin_collections(request):
 
 def admin_tags(request):
     def load(mode, mode_id):
-        tags = Tag.objects.annotate(resource_count=Count("resources"))
-        related = []
-        if mode == "view_tag":
-            related = [
-                f"{resource.get_kind_display()} «{resource.name}»"
-                for resource in Resource.objects.filter(tags=mode_id)
-            ]
+        # Теги у модели, модуля и изделия свои: связанные ресурсы считаются по всем трём.
+        tags = Tag.objects.annotate(
+            resource_count=Count("products", distinct=True)
+            + Count("stl_models", distinct=True)
+            + Count("modules", distinct=True)
+        )
+        related = services.tag_usage(mode_id) if mode == "view_tag" else []
         return {
             "tag_groups": TagGroup.objects.prefetch_related(Prefetch("tags", queryset=tags)),
             "related": related,

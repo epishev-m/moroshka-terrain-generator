@@ -1,0 +1,13 @@
+{# Совпадение хеша с моделями библиотеки. Скрытое поле подтверждает импорт отдельной модели при сохранении. #}
+{% if facts.duplicates %}
+<div class="alert notice">
+  {% if use_existing %}
+  <p>Такой файл уже есть в библиотеке. Используйте существующую модель или продолжите: сохранение создаст отдельную модель.</p>
+  <ul>{% for duplicate in facts.duplicates %}<li><a class="link" href="{{ duplicate.get_absolute_url }}">{{ duplicate.name }}</a> · ID {{ duplicate.pk }} <button type="button" class="with-icon small" data-use-model="{{ duplicate.pk }}" data-slot="{{ slot }}" data-model-url="{{ duplicate.viewer_url }}">Использовать</button></li>{% endfor %}</ul>
+  {% else %}
+  <p>Такой файл уже есть в библиотеке. Откройте существующую модель или продолжите: импорт создаст отдельную модель.</p>
+  <ul>{% for duplicate in facts.duplicates %}<li><a class="link" href="{{ duplicate.get_absolute_url }}">{{ duplicate.name }}</a> · ID {{ duplicate.pk }}</li>{% endfor %}</ul>
+  {% endif %}
+  <input type="hidden" name="{{ allow_name }}" value="1">
+</div>
+{% endif %}

@@ -22,22 +22,22 @@
       <input type="hidden" name="type" value="{{ chosen_type }}">
       <input type="search" id="query" name="q" value="{{ query }}" placeholder="Поиск по названию" aria-label="Поиск по названию">
       {# Фильтр, который не может изменить выдачу, не прячется: он неактивен и стоит в конце строки. #}
-      <details class="drop{% if not tile_filters %} off{% endif %}"{% if not tile_filters %} title="Не применяется к выбранному типу"{% endif %}>
-        <summary{% if not tile_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
+      <details class="drop{% if not product_filters %} off{% endif %}"{% if not product_filters %} title="Не применяется к выбранному типу"{% endif %}>
+        <summary{% if not product_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
         <div class="list">
           {% for group in groups %}
-          <label><input type="checkbox" name="group" value="{{ group.pk }}"{% if group.pk in chosen_groups %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>{{ group.name }}</label>
+          <label><input type="checkbox" name="group" value="{{ group.pk }}"{% if group.pk in chosen_groups %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ group.name }}</label>
           {% empty %}<small>Групп пока нет.</small>
           {% endfor %}
         </div>
       </details>
-      <details class="drop{% if not tile_filters %} off{% endif %}"{% if not tile_filters %} title="Не применяется к выбранному типу"{% endif %}>
-        <summary{% if not tile_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
+      <details class="drop{% if not product_filters %} off{% endif %}"{% if not product_filters %} title="Не применяется к выбранному типу"{% endif %}>
+        <summary{% if not product_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
         <div class="list">
           {% for collection in collections %}
-          <label title="{{ collection.technical_group.name }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>{{ collection.name }}</label>
+          <label title="{{ collection.technical_group.name }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ collection.name }}</label>
           {% endfor %}
-          <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}{% if not tile_filters %} disabled{% endif %}>Без коллекции</label>
+          <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>Без коллекции</label>
         </div>
       </details>
       <details class="drop">
@@ -64,53 +64,63 @@
     {% if resource %}
     {% include "library/_resource_window.html" with name=form.name values=form.values chosen_tags=form.chosen_tags chosen_collections=form.chosen_collections %}
     {% else %}
-    {# Вид ресурса задаёт открытый тип каталога. #}
+    {# Тип ресурса задаёт открытый тип каталога. #}
     <dialog id="import-dialog" class="window" aria-labelledby="import-title">
       <div class="row">
-        <h2 id="import-title">{% if import_kind == "template" %}Новый шаблон{% elif import_kind == "element" %}Новый модуль{% elif import_kind == "cutter" %}Новый вырез{% else %}Новая модель{% endif %}</h2>
+        <h2 id="import-title">{% if chosen_type == "products" %}Новое изделие{% elif chosen_type == "modules" %}Новый модуль{% else %}Новая модель{% endif %}</h2>
         <button type="button" id="import-close" class="icon-button" title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <form id="import-form" class="side detail edit" method="post" enctype="multipart/form-data"
             hx-post="{% url 'library:resource_import' %}" hx-target="#import-details" hx-encoding="multipart/form-data">
         {% csrf_token %}
-        <input type="hidden" name="kind" id="import-kind" value="{{ import_kind }}">
+        <input type="hidden" name="type" id="import-type" value="{{ chosen_type }}">
         <div class="panel">
           {# Окно выбора файла открывает только кнопка: подпись и имя файла — обычный текст. #}
           <div class="file">
-            <h3 class="caption">{% if import_kind == "template" %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}</h3>
-            <input type="file" class="visually-hidden" aria-label="{% if import_kind == "template" %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}" name="stl" id="import-stl" accept=".stl" required autofocus
-                   data-batch-url="{% url 'library:resource_import_batch' %}"
+            <h3 class="caption">{% if chosen_type == "models" %}Файл модели{% else %}Модель{% endif %}</h3>
+            <input type="file" class="visually-hidden" aria-label="Файл модели" name="stl" id="import-stl" accept=".stl"{% if chosen_type == "models" %} required{% endif %} autofocus
+                   data-batch-url="{% url 'library:resource_import_batch' %}?type={{ chosen_type }}"
                    data-item-url="{% url 'library:resource_import_item' %}"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
+            {% if chosen_type == "models" %}
             <div class="empty file-pick-box"><p>Файл STL не выбран.</p><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Выбрать файл</label></div>
+            {% else %}
+            {# Модель из каталога уходит на сервер номером: событие pick отправляет его на ту же проверку, что и файл. #}
+            <input type="hidden" name="model_id" id="import-model-id"
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="pick" hx-indicator="#import-checking">
+            <div class="empty file-pick-box"><p>Модель не выбрана.</p><div class="actions centered"><label for="import-stl" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="model">{% include "library/_icon.html" with icon="view" %}Выбрать из каталога</button></div></div>
+            {% endif %}
           </div>
-          {# Отчёты о файлах сервер присылает сюда вне основной области ответа: каждый стоит под своим полем. #}
+          {# Отчёты о моделях сервер присылает сюда вне основной области ответа: каждый стоит под своим полем. #}
           <div id="import-report"></div>
-          {% if import_kind == "element" %}
+          {% if chosen_type == "modules" %}
           <div class="file" id="import-cutter-field" hidden>
-            <h3 class="caption">Файл выреза <span class="hint" tabindex="0" role="note" aria-label="Необязательно. Сохранится отдельным ресурсом, привязанным к модулю. Координаты те же, что у модуля." data-tip="Необязательно. Сохранится отдельным ресурсом, привязанным к модулю. Координаты те же, что у модуля."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
+            <h3 class="caption">Вырез <span class="hint" tabindex="0" role="note" aria-label="Необязательно. Модель с объёмом, который вычитают из изделия перед установкой детали. Координаты те же, что у модели детали." data-tip="Необязательно. Модель с объёмом, который вычитают из изделия перед установкой детали. Координаты те же, что у модели детали."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
             <input type="file" class="visually-hidden" aria-label="Файл выреза" name="cutter" id="import-cutter" accept=".stl"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">
-            <div class="empty file-pick-box"><p>Файл STL не выбран.</p><label for="import-cutter" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Выбрать файл</label></div>
+            <input type="hidden" name="cutter_model_id" id="import-cutter-model-id"
+                   hx-post="{% url 'library:resource_import_check' %}" hx-trigger="pick" hx-indicator="#import-checking">
+            <div class="empty file-pick-box"><p>Вырез не выбран.</p><div class="actions centered"><label for="import-cutter" class="file-button file-pick with-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Загрузить файл</label><button type="button" class="with-icon" data-pick-open="cutter">{% include "library/_icon.html" with icon="view" %}Выбрать из каталога</button></div></div>
           </div>
           <div id="import-cutter-report"></div>
           <input type="file" name="cutter_preview" id="import-cutter-preview" hidden>
           {% endif %}
           <input type="file" name="preview" id="import-preview" hidden>
-          <p class="muted htmx-indicator" id="import-checking" role="status">Проверяем файл…</p>
+          <p class="muted htmx-indicator" id="import-checking" role="status">Проверяем модель…</p>
         </div>
         <div class="panel stage" hidden>
           <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра" hidden>
-            <button type="button" data-model="element" class="on">Модуль</button>
+            <button type="button" data-model="model" class="on">Модель</button>
             <button type="button" data-model="cutter">Вырез</button>
           </nav>
           <div id="import-viewer" class="viewer"></div>
-          <p class="muted" id="import-viewer-status">Модель появится здесь после выбора файла. Она центрируется только в кадре, файл не меняется.</p>
+          <p class="muted" id="import-viewer-status">Модель появится здесь после выбора. Она центрируется только в кадре, файл не меняется.</p>
         </div>
         <div id="import-details" class="panel"></div>
       </form>
     </dialog>
     {% endif %}
+    {% if chosen_type != "models" %}{% include "library/_picker.html" %}{% endif %}
   </section>
 </main>
 {% endblock %}

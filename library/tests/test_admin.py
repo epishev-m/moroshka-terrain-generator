@@ -2,9 +2,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from library import services
-from library.models import Collection, Resource, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
 
-from .test_models import make_resource
+from .test_models import make_model, make_module, make_product
 
 HTMX = {"HX-Request": "true"}
 
@@ -69,11 +69,11 @@ class GroupAdminTests(AdminCase):
         """Сценарий: сервис показывает список зависимостей, группа сохраняется."""
         group = services.create_technical_group("Стандарт")
         services.create_collection("Катакомбы", group.pk)
-        make_resource(name="Каменная кладка", technical_group=group)
+        make_product("Каменная кладка", group)
 
         for response in (self.get("delete", group.pk), self.post("delete", group.pk)):
             self.assertContains(response, "Коллекция «Катакомбы»")
-            self.assertContains(response, "Плитка «Каменная кладка»")
+            self.assertContains(response, "Изделие «Каменная кладка»")
             self.assertNotContains(response, 'value="delete"')
         self.assertTrue(TechnicalGroup.objects.filter(pk=group.pk).exists())
 
@@ -113,8 +113,7 @@ class CollectionAdminTests(AdminCase):
 
     def test_moving_non_empty_collection_is_blocked_with_form_kept(self):
         collection = services.create_collection("Катакомбы", self.standard.pk)
-        tile = make_resource(name="Каменная кладка", technical_group=self.standard)
-        tile.collections.add(collection)
+        make_product("Каменная кладка", self.standard, collections=[collection])
 
         response = self.post(
             "update", collection.pk, name="Катакомбы", technical_group_id=self.compact.pk
@@ -124,19 +123,18 @@ class CollectionAdminTests(AdminCase):
         collection.refresh_from_db()
         self.assertEqual(collection.technical_group, self.standard)
 
-        self.assertContains(self.get("view", collection.pk), "Плитка «Каменная кладка»")
+        self.assertContains(self.get("view", collection.pk), "Изделие «Каменная кладка»")
 
     def test_delete_asks_first_and_keeps_tiles(self):
         collection = services.create_collection("Катакомбы", self.standard.pk)
-        tile = make_resource(technical_group=self.standard)
-        tile.collections.add(collection)
+        tile = make_product(group=self.standard, collections=[collection])
 
-        self.assertContains(self.get("delete", collection.pk), "Плиток в ней: 1")
+        self.assertContains(self.get("delete", collection.pk), "Изделий в ней: 1")
         self.assertTrue(Collection.objects.exists())
 
         self.post("delete", collection.pk)
         self.assertFalse(Collection.objects.exists())
-        self.assertTrue(Resource.objects.filter(pk=tile.pk).exists())
+        self.assertTrue(Product.objects.filter(pk=tile.pk).exists())
 
 
 class TagAdminTests(AdminCase):
@@ -163,21 +161,27 @@ class TagAdminTests(AdminCase):
     def test_delete_tag_shows_usage_and_cancel_changes_nothing(self):
         """Сценарии: начать удаление тега и отменить, затем подтвердить."""
         group = services.create_technical_group("Стандарт")
-        tile = make_resource(name="Бронеплита", technical_group=group)
-        element = make_resource(name="Ревизионный люк", kind=Resource.Kind.ELEMENT)
-        for resource in (tile, element):
-            resource.tags.add(self.metal)
+        other = services.create_tag("Дерево", self.material.pk)
+        resources = (make_product("Бронеплита", group), make_module("Ревизионный люк"), make_model("Заготовка"))
+        for resource in resources:
+            resource.tags.set([self.metal, other])
 
         response = self.get("delete_tag", self.metal.pk)
-        self.assertContains(response, "Связанных ресурсов: 2")
+        self.assertContains(response, "Связанных ресурсов: 3")
         self.get()  # «Отмена» открывает страницу заново
-        self.assertEqual(self.metal.resources.count(), 2)
+        for resource in resources:
+            self.assertIn(self.metal, resource.tags.all())
 
-        self.assertContains(self.get("view_tag", self.metal.pk), "Модуль «Ревизионный люк»")
+        usage = self.get("view_tag", self.metal.pk)
+        for text in ("Изделие «Бронеплита»", "Модуль «Ревизионный люк»", "Модель «Заготовка»"):
+            self.assertContains(usage, text)
 
         self.post("delete_tag", self.metal.pk)
-        self.assertFalse(Tag.objects.exists())
-        self.assertEqual(Resource.objects.count(), 2)
+        self.assertFalse(Tag.objects.filter(pk=self.metal.pk).exists())
+        for resource in resources:
+            self.assertEqual(list(resource.tags.all()), [other])
+        self.assertEqual((Product.objects.count(), Module.objects.count()), (1, 1))
+        self.assertEqual(StlModel.objects.count(), 3)
 
     def test_move_blocked_by_same_name_offers_rename(self):
         services.create_tag("Металл", self.condition.pk)

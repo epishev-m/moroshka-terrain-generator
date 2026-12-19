@@ -10,8 +10,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from library import services
-from library.models import Resource
-from library.services import DuplicateSTL, LibraryError
+from library.models import Module, Product, StlModel
+from library.services import DuplicateSTL, LibraryError, ModelSource
 
 PNG = services.PNG_SIGNATURE + b"synthetic preview"
 EMPTY_STL = b"\0" * 80 + b"\0\0\0\0"
@@ -36,6 +36,17 @@ def problem_stl(problem):
     return box.export(file_type="stl")
 
 
+def stored(model):
+    with model.stl.open("rb") as file:
+        return file.read()
+
+
+def file_source(stl_bytes, stl_name="model.stl", preview_png=PNG, **fields):
+    return ModelSource(
+        check=services.check_stl(stl_bytes), stl_name=stl_name, preview_png=preview_png, **fields
+    )
+
+
 class MediaCase(TestCase):
     """STL и превью пишутся во временный каталог, а не в data/."""
 
@@ -44,24 +55,25 @@ class MediaCase(TestCase):
         self.media = tempfile.mkdtemp()
         self.enterContext(override_settings(MEDIA_ROOT=self.media))
         self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+        self.group = services.create_technical_group("Стандарт")
 
     def stored_files(self):
         return sorted(p.name for p in Path(self.media).rglob("*") if p.is_file())
 
+    def import_model(self, stl_bytes=None, **fields):
+        defaults = dict(stl_name="model.stl", preview_png=PNG, name="Модель")
+        check = services.check_stl(box_stl() if stl_bytes is None else stl_bytes)
+        return services.import_model(check, **{**defaults, **fields})
 
-class ImportServiceTests(MediaCase):
-    def setUp(self):
-        super().setUp()
-        self.group = services.create_technical_group("Стандарт")
+    def create_product(self, source, **fields):
+        defaults = dict(name="Плита", technical_group_id=self.group.pk)
+        return services.create_product(source=source, **{**defaults, **fields})
 
-    def import_tile(self, stl_bytes, **fields):
-        fields.setdefault("technical_group_id", self.group.pk)
-        return self.import_resource(stl_bytes, kind=Resource.Kind.TILE, **fields)
+    def counts(self):
+        return StlModel.objects.count(), Product.objects.count(), Module.objects.count()
 
-    def import_resource(self, stl_bytes, **fields):
-        defaults = dict(stl_name="model.stl", preview_png=PNG, name="Плита")
-        return services.import_resource(services.check_stl(stl_bytes), **{**defaults, **fields})
 
+class ImportModelServiceTests(MediaCase):
     def test_file_is_stored_byte_for_byte_and_measured_along_its_axes(self):
         """Сценарий: асимметричная модель, повёрнутая и смещённая от начала координат."""
         mesh = trimesh.creation.box(extents=(30, 10, 4))
@@ -69,42 +81,36 @@ class ImportServiceTests(MediaCase):
         mesh.apply_translation((120, -40, 7))
         original = mesh.export(file_type="stl")
 
-        tile = self.import_tile(original)
+        model = self.import_model(original)
 
-        with tile.stl.open("rb") as stored:
-            self.assertEqual(stored.read(), original)
-        with tile.preview.open("rb") as stored:
-            self.assertEqual(stored.read(), PNG)
-        sizes = (tile.size_x_mm, tile.size_y_mm, tile.size_z_mm)
-        np.testing.assert_allclose(sizes, (10, 30, 4), atol=1e-4)
-        self.assertEqual(tile.cell_shape, Resource.CellShape.RECTANGLE)
+        self.assertEqual(stored(model), original)
+        with model.preview.open("rb") as file:
+            self.assertEqual(file.read(), PNG)
+        np.testing.assert_allclose(model.size_mm, (10, 30, 4), atol=1e-4)
 
     def test_duplicate_is_found_by_content_not_by_name(self):
         """Сценарии: переименованная копия и файл с тем же именем и другим содержимым."""
-        first = self.import_tile(box_stl(), stl_name="floor.stl")
+        first = self.import_model(stl_name="floor.stl")
 
         copy = services.check_stl(box_stl())
         self.assertEqual(copy.duplicates, [first])
         with self.assertRaises(DuplicateSTL):
-            services.import_resource(
-                copy, kind="tile", stl_name="renamed.stl", preview_png=PNG, name="Копия",
-                technical_group_id=self.group.pk,
-            )
-        self.assertEqual(Resource.objects.count(), 1)
+            services.import_model(copy, stl_name="renamed.stl", preview_png=PNG, name="Копия")
+        self.assertEqual(StlModel.objects.count(), 1)
 
         other = services.check_stl(box_stl(extents=(20, 20, 5)))
         self.assertEqual(other.duplicates, [])
 
-    def test_confirmed_duplicate_becomes_a_separate_resource(self):
+    def test_confirmed_duplicate_becomes_a_separate_model(self):
         """Сценарий: продолжить импорт после предупреждения о дубликате."""
-        first = self.import_tile(box_stl(), name="Первая")
-        before = Resource.objects.values().get(pk=first.pk)
+        first = self.import_model(name="Первая")
+        before = StlModel.objects.values().get(pk=first.pk)
 
-        second = self.import_tile(box_stl(), name="Вторая", allow_duplicate=True)
+        second = self.import_model(name="Вторая", allow_duplicate=True)
 
         self.assertNotEqual(second.pk, first.pk)
         self.assertNotEqual(second.stl.name, first.stl.name)
-        self.assertEqual(Resource.objects.values().get(pk=first.pk), before)
+        self.assertEqual(StlModel.objects.values().get(pk=first.pk), before)
         self.assertEqual(len(self.stored_files()), 4)
 
     def test_unreadable_and_empty_files_are_rejected(self):
@@ -113,245 +119,462 @@ class ImportServiceTests(MediaCase):
             with self.subTest(reason), self.assertRaises(LibraryError) as rejected:
                 services.check_stl(data)
             self.assertIn(reason, rejected.exception.message)
-        self.assertFalse(Resource.objects.exists())
+        self.assertEqual(self.counts(), (0, 0, 0))
 
     def test_geometry_problems_are_warnings_and_bytes_are_kept(self):
         """Сценарий: незамкнутая поверхность, самопересечения, нормали, несвязанные части."""
         for problem in ("open_surface", "self_intersections", "normals", "disconnected_parts"):
             with self.subTest(problem):
                 original = problem_stl(problem)
-                tile = self.import_tile(original, name=problem)
-                codes = [w["code"] for w in tile.geometry_report["warnings"]]
+                model = self.import_model(original, name=problem)
+                codes = [w["code"] for w in model.geometry_report["warnings"]]
                 self.assertIn(problem, codes)
-                self.assertTrue(tile.geometry_warnings)
-                with tile.stl.open("rb") as stored:
-                    self.assertEqual(stored.read(), original)
+                self.assertTrue(model.geometry_warnings)
+                self.assertEqual(stored(model), original)
 
-    def test_tile_with_collections_and_tags(self):
-        collection = services.create_collection("Катакомбы", self.group.pk)
+    def test_model_takes_description_and_tags(self):
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-
-        tile = self.import_tile(box_stl(), collection_ids=[collection.pk], tag_ids=[str(tag.pk)])
-
-        self.assertEqual(list(tile.collections.all()), [collection])
-        self.assertEqual(list(tile.tags.all()), [tag])
-
-    def test_collection_of_another_group_cannot_be_assigned(self):
-        """Сценарий: назначить плитке коллекцию другой группы."""
-        foreign = services.create_collection("Орбита", services.create_technical_group("Компакт").pk)
-        with self.assertRaises(LibraryError):
-            self.import_tile(box_stl(), collection_ids=[foreign.pk])
-        self.assertFalse(Resource.objects.exists())
-        self.assertEqual(self.stored_files(), [])
-
-    def test_tile_needs_group_and_other_kinds_ignore_tile_fields(self):
-        with self.assertRaises(LibraryError):
-            self.import_tile(box_stl(), technical_group_id="")
-
-        collection = services.create_collection("Катакомбы", self.group.pk)
-        for kind in ("element", "template"):
-            with self.subTest(kind):
-                resource = self.import_resource(
-                    box_stl(), kind=kind, technical_group_id=self.group.pk,
-                    collection_ids=[collection.pk], allow_duplicate=True,
-                )
-                self.assertEqual(resource.kind, kind)
-                self.assertIsNone(resource.technical_group)
-                self.assertEqual(resource.cell_shape, "")
-                self.assertFalse(resource.collections.exists())
+        model = self.import_model(description="  Заготовка ", tag_ids=[str(tag.pk)])
+        self.assertEqual(model.description, "Заготовка")
+        self.assertEqual(list(model.tags.all()), [tag])
 
     def test_preview_name_and_known_tags_are_required(self):
         for fields in ({"preview_png": b""}, {"preview_png": b"<svg/>"}, {"name": " "}, {"tag_ids": [999]}):
             with self.subTest(fields), self.assertRaises(LibraryError):
-                self.import_tile(box_stl(), **fields)
-        self.assertFalse(Resource.objects.exists())
+                self.import_model(**fields)
+        self.assertFalse(StlModel.objects.exists())
+        self.assertEqual(self.stored_files(), [])
 
     def test_files_are_removed_when_saving_fails(self):
-        with mock.patch.object(Resource, "save", side_effect=RuntimeError):
+        with mock.patch.object(StlModel, "save", side_effect=RuntimeError):
             with self.assertRaises(RuntimeError):
-                self.import_tile(box_stl())
+                self.import_model()
         self.assertEqual(self.stored_files(), [])
 
 
-class ImportPageTests(MediaCase):
-    def setUp(self):
-        super().setUp()
-        self.group = services.create_technical_group("Стандарт")
+class CreateProductServiceTests(MediaCase):
+    def test_uploaded_file_becomes_a_model_named_after_the_product(self):
+        """Сценарий: создать изделие, загрузив новый файл."""
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        collection = services.create_collection("Катакомбы", self.group.pk)
+        original = box_stl()
 
-    def upload(self, url_name, stl_bytes, file_name="floor.stl", preview=PNG, **fields):
-        data = {"kind": "tile", **fields}
+        product = self.create_product(
+            file_source(original, "floor.stl"),
+            name="Каменная кладка",
+            description="Сырой камень",
+            tag_ids=[tag.pk],
+            collection_ids=[collection.pk],
+        )
+
+        model = product.model
+        self.assertEqual(self.counts(), (1, 1, 0))
+        self.assertEqual((model.name, model.description, model.tags.count()), ("Каменная кладка", "", 0))
+        self.assertEqual(stored(model), original)
+        self.assertEqual(model.stl_original_name, "floor.stl")
+        self.assertEqual(product.description, "Сырой камень")
+        self.assertEqual(list(product.tags.all()), [tag])
+        self.assertEqual(list(product.collections.all()), [collection])
+        self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
+        self.assertEqual(services.model_usage(model.pk).dependencies, ["Изделие «Каменная кладка»"])
+
+    def test_chosen_model_is_linked_without_new_models(self):
+        """Сценарии: изделие из модели каталога и два изделия на одной модели."""
+        model = self.import_model(name="Пол")
+        before = StlModel.objects.values().get(pk=model.pk), self.stored_files()
+
+        first = self.create_product(ModelSource(model_id=model.pk), name="Первая")
+        second = self.create_product(ModelSource(model_id=str(model.pk)), name="Вторая")
+
+        self.assertEqual(self.counts(), (1, 2, 0))
+        self.assertEqual((first.model, second.model), (model, model))
+        self.assertEqual((StlModel.objects.values().get(pk=model.pk), self.stored_files()), before)
+        self.assertEqual(services.model_usage(model.pk).products, [second, first])
+
+    def test_copy_of_existing_file_needs_a_decision(self):
+        """Сценарии: при дубликате использовать существующую модель или продолжить импорт."""
+        existing = self.import_model(name="Пол")
+        before = StlModel.objects.values().get(pk=existing.pk)
+
+        with self.assertRaises(DuplicateSTL):
+            self.create_product(file_source(box_stl(), "copy.stl"))
+        self.assertEqual(self.counts(), (1, 0, 0))
+        self.assertEqual(len(self.stored_files()), 2)
+
+        reused = self.create_product(ModelSource(model_id=existing.pk), name="На существующей")
+        self.assertEqual(reused.model, existing)
+        self.assertEqual(StlModel.objects.count(), 1)
+
+        separate = self.create_product(
+            file_source(box_stl(), "copy.stl", allow_duplicate=True), name="На отдельной"
+        )
+        self.assertNotEqual(separate.model, existing)
+        self.assertEqual(separate.model.name, "На отдельной")
+        self.assertEqual(StlModel.objects.values().get(pk=existing.pk), before)
+        self.assertEqual(self.counts(), (2, 2, 0))
+
+    def test_product_and_module_need_a_model(self):
+        """Сценарий: создать изделие или модуль без модели нельзя."""
+        for source in (None, ModelSource(), ModelSource(model_id=""), ModelSource(model_id=999)):
+            with self.subTest(source):
+                with self.assertRaises(LibraryError):
+                    self.create_product(source)
+                with self.assertRaises(LibraryError):
+                    services.create_module(source=source, name="Люк")
+        self.assertEqual(self.counts(), (0, 0, 0))
+
+    def test_collection_of_another_group_cannot_be_assigned(self):
+        """Сценарий: назначить изделию коллекцию другой группы."""
+        foreign = services.create_collection("Орбита", services.create_technical_group("Компакт").pk)
+        with self.assertRaises(LibraryError):
+            self.create_product(file_source(box_stl()), collection_ids=[foreign.pk])
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.stored_files(), [])
+
+    def test_refusal_leaves_neither_product_nor_model_nor_files(self):
+        for fields in ({"technical_group_id": ""}, {"name": " "}, {"tag_ids": [999]}):
+            with self.subTest(fields), self.assertRaises(LibraryError):
+                self.create_product(file_source(box_stl()), **fields)
+        with self.assertRaises(LibraryError):
+            self.create_product(file_source(box_stl(), preview_png=b""))
+        # Сбой после записи файла и модели: откатывается всё вместе с файлами.
+        with mock.patch.object(Product, "save", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.create_product(file_source(box_stl()))
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.stored_files(), [])
+
+
+class ImportPageCase(MediaCase):
+    catalog_type = "models"
+
+    def upload(self, url_name, stl_bytes=None, file_name="floor.stl", preview=PNG, headers=None, **fields):
+        data = {"type": self.catalog_type, **fields}
         if stl_bytes is not None:
             data["stl"] = SimpleUploadedFile(file_name, stl_bytes)
-        if preview:
-            data["preview"] = SimpleUploadedFile("preview.png", preview)
-        return self.client.post(reverse(f"library:{url_name}"), data)
+            if preview:
+                data["preview"] = SimpleUploadedFile("preview.png", preview)
+        return self.client.post(reverse(f"library:{url_name}"), data, headers=headers)
 
-    def save(self, stl_bytes, **fields):
-        fields.setdefault("technical_group_id", self.group.pk)
+    def check(self, stl_bytes=None, trigger="import-stl", **fields):
+        return self.upload(
+            "resource_import_check", stl_bytes, headers={"HX-Trigger": trigger}, **fields
+        )
+
+    def save(self, stl_bytes=None, **fields):
         fields.setdefault("name", "Плита")
         return self.upload("resource_import", stl_bytes, **fields)
 
+    def card(self, resource):
+        return self.client.get(resource.get_absolute_url())
+
+
+class ImportModelPageTests(ImportPageCase):
     def test_check_shows_size_and_form_without_size_inputs(self):
-        """Сценарий: плитка 49,8 × 49,8 × 5 мм, ручной ввод размеров недоступен."""
-        response = self.upload("resource_import_check", box_stl(), file_name="Каменная кладка.stl")
+        response = self.check(box_stl(), file_name="Каменная кладка.stl")
         self.assertContains(response, "49,8 × 49,8 × 5 мм")
         self.assertContains(response, 'value="Каменная кладка"')
         for name in ("Замкнутая поверхность", "Без самопересечений", "Нормали наружу", "Цельная модель"):
             self.assertContains(response, f"</svg>{name}</li>")
         self.assertContains(response, '<div id="import-report" hx-swap-oob="innerHTML">')
-        self.assertNotContains(response, "size_")
-        self.assertFalse(Resource.objects.exists())
+        for text in ("size_", "technical_group_id", 'name="collections"', "data-pick-open"):
+            self.assertNotContains(response, text)
+        self.assertFalse(StlModel.objects.exists())
 
-    def test_check_shows_reason_for_rejected_files(self):
+    def test_rejected_files_show_reason_and_create_nothing(self):
+        """Сценарий: поочерёдно импортировать нечитаемый STL и STL без геометрии."""
         for data, reason in (
             (b"not an stl", "не удалось прочитать"),
             (EMPTY_STL, "нет геометрии"),
             (None, "Выберите файл STL"),
         ):
             with self.subTest(reason):
-                response = self.upload("resource_import_check", data)
+                response = self.check(data)
                 self.assertContains(response, reason)
                 self.assertNotContains(response, 'name="name"')
                 self.assertContains(self.save(data), reason)
-        self.assertFalse(Resource.objects.exists())
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.stored_files(), [])
 
-    def test_warning_is_visible_before_saving_and_on_the_card(self):
-        stl = problem_stl("open_surface")
-        self.assertContains(self.upload("resource_import_check", stl), "Поверхность не замкнута")
+    def test_each_warning_is_visible_before_saving_and_on_the_card(self):
+        """Сценарий: сохранить STL с каждым из четырёх замечаний к геометрии."""
+        for problem in ("open_surface", "self_intersections", "normals", "disconnected_parts"):
+            with self.subTest(problem):
+                stl = problem_stl(problem)
+                codes = [w.code for w in services.check_stl(stl).report.warnings]
+                self.assertIn(problem, codes)
+                texts = services.check_stl(stl).report.warnings
+                before = self.check(stl)
+                response = self.save(stl, name=problem)
+                model = StlModel.objects.get(name=problem)
+                card = self.client.get(response["HX-Redirect"])
+                self.assertTrue(model.geometry_warnings)
+                self.assertEqual(len(texts), len(model.geometry_warnings))
+                for text in model.geometry_warnings:
+                    self.assertContains(before, text)
+                    self.assertContains(card, text)
+                self.assertEqual(stored(model), stl)
 
-        response = self.save(stl)
-        card = self.client.get(response["HX-Redirect"])
-        self.assertContains(card, "Поверхность не замкнута")
+    def test_saved_model_is_listed_only_on_the_models_tab(self):
+        """Сценарий: импортировать STL на вкладке «Модели» и открыть карточку."""
+        response = self.save(box_stl(), name="Каменная кладка")
+        model = StlModel.objects.get()
+        self.assertEqual(response["HX-Redirect"], reverse("library:model_detail", args=[model.pk]))
 
-    def test_save_redirects_to_card_with_measured_size(self):
-        response = self.save(box_stl(), name="Каменная кладка", kind="template")
-        tile = Resource.objects.get()
-        self.assertIsNone(tile.technical_group)
-        self.assertEqual(response["HX-Redirect"], reverse("library:resource_detail", args=[tile.pk]))
-
-        card = self.client.get(response["HX-Redirect"])
+        card = self.card(model)
         self.assertContains(card, "Каменная кладка")
         self.assertContains(card, "49,8 × 49,8 × 5 мм")
-        self.assertNotContains(card, "size_")
-        for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"', "is_template"):
+        self.assertNotContains(card, "Где используется")
+        for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"', "size_"):
             self.assertNotContains(card, text)
 
-        templates = reverse("library:catalog") + "?type=templates"
-        self.assertContains(card, f'href="{templates}" class="on"')
-        self.assertContains(self.client.get(templates), "Каменная кладка")
-        self.assertNotContains(
-            self.client.get(reverse("library:catalog") + "?type=models"), "Каменная кладка"
-        )
+        catalog = reverse("library:catalog")
+        self.assertContains(card, f'href="{catalog}?type=models" class="on"')
+        self.assertContains(self.client.get(f"{catalog}?type=models"), "Каменная кладка")
+        for other in ("products", "modules"):
+            self.assertNotContains(self.client.get(f"{catalog}?type={other}"), "Каменная кладка")
+        self.assertEqual(self.counts(), (1, 0, 0))
 
     def test_duplicate_warning_links_to_existing_card_and_allows_separate_import(self):
-        """Сценарии: открыть существующий ресурс или продолжить импорт."""
+        """Сценарии: открыть существующую модель или продолжить импорт; то же имя с другим содержимым."""
         self.save(box_stl(), name="Исходная")
-        first = Resource.objects.get()
-        card_url = reverse("library:resource_detail", args=[first.pk])
+        first = StlModel.objects.get()
+        before = StlModel.objects.values().get()
 
-        check = self.upload("resource_import_check", box_stl(), file_name="renamed.stl")
-        self.assertContains(check, card_url)
+        check = self.check(box_stl(), file_name="renamed.stl")
+        self.assertContains(check, "уже есть в библиотеке")
+        self.assertContains(check, f'href="{first.get_absolute_url()}"')
         self.assertContains(check, "Импортировать отдельно")
+        self.assertNotContains(check, "data-use-model")
+        self.assertContains(self.card(first), "Исходная")
+        self.assertEqual(StlModel.objects.count(), 1)
 
         refused = self.save(box_stl(), name="Копия")
         self.assertContains(refused, "уже есть в библиотеке")
-        self.assertEqual(Resource.objects.count(), 1)
+        self.assertEqual(StlModel.objects.count(), 1)
 
         self.save(box_stl(), name="Копия", allow_duplicate="1")
-        self.assertEqual(Resource.objects.count(), 2)
+        self.assertEqual(StlModel.objects.count(), 2)
+        self.assertEqual(StlModel.objects.values().get(pk=first.pk), before)
 
-        other = self.upload("resource_import_check", box_stl(extents=(20, 20, 5)), file_name="floor.stl")
+        other = self.check(box_stl(extents=(20, 20, 5)), file_name="floor.stl")
         self.assertNotContains(other, "уже есть в библиотеке")
 
     def test_refused_save_keeps_entered_values(self):
+        response = self.save(box_stl(), preview=None, name="Моя модель", description="Черновик")
+        self.assertContains(response, "Превью не получено")
+        self.assertContains(response, 'value="Моя модель"')
+        self.assertContains(response, "Черновик")
+
+    def test_model_id_is_not_an_import_on_the_models_tab(self):
+        model = self.import_model()
+        self.assertContains(self.save(model_id=model.pk), "Выберите файл STL")
+        self.assertEqual(StlModel.objects.count(), 1)
+
+    def test_preview_file_and_download_return_stored_bytes(self):
+        stl = box_stl()
+        self.save(stl, file_name="Плита пола.stl")
+        model = StlModel.objects.get()
+
+        preview = self.client.get(reverse("library:model_preview", args=[model.pk]))
+        self.assertEqual(b"".join(preview.streaming_content), PNG)
+        inline = self.client.get(reverse("library:model_file", args=[model.pk]))
+        self.assertEqual(b"".join(inline.streaming_content), stl)
+        self.assertNotIn("attachment", inline.get("Content-Disposition", ""))
+
+        download = self.client.get(reverse("library:model_download", args=[model.pk]))
+        self.assertEqual(b"".join(download.streaming_content), stl)
+        self.assertIn("attachment", download["Content-Disposition"])
+
+    def test_unknown_type_is_not_found(self):
+        self.catalog_type = "cutters"
+        self.assertEqual(self.check(box_stl()).status_code, 404)
+        self.assertEqual(self.save(box_stl()).status_code, 404)
+
+
+class CreateProductPageTests(ImportPageCase):
+    catalog_type = "products"
+
+    def save(self, stl_bytes=None, **fields):
+        fields.setdefault("technical_group_id", self.group.pk)
+        return super().save(stl_bytes, **fields)
+
+    def test_measured_size_is_shown_on_model_and_product_cards(self):
+        """Сценарий: модель 49,8 × 49,8 × 5 мм и изделие со ссылкой на неё."""
+        model = self.import_model(name="Пол")
+        chosen = self.check(model_id=model.pk, trigger="import-model-id")
+        self.assertContains(chosen, "49,8 × 49,8 × 5 мм")
+        self.assertContains(chosen, 'value="Пол"')
+        self.assertContains(chosen, 'name="technical_group_id"')
+
+        self.save(model_id=model.pk, name="Плита")
+        product = Product.objects.get()
+        for card in (self.card(model), self.card(product)):
+            self.assertContains(card, "49,8 × 49,8 × 5 мм")
+            self.assertNotContains(card, "size_")
+
+    def test_upload_creates_model_and_product(self):
+        """Сценарий: создать изделие, загрузив новый файл."""
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        original = box_stl()
+        response = self.save(original, name="Каменная кладка", description="Сырой камень", tags=[tag.pk])
+
+        product = Product.objects.get()
+        model = StlModel.objects.get()
+        self.assertEqual(response["HX-Redirect"], reverse("library:product_detail", args=[product.pk]))
+        self.assertEqual(product.model, model)
+        self.assertEqual((model.name, model.description, model.tags.count()), ("Каменная кладка", "", 0))
+        self.assertEqual(stored(model), original)
+
+        model_card = self.card(model)
+        self.assertContains(model_card, f'<a class="link" href="{product.get_absolute_url()}">Каменная кладка</a>')
+        self.assertContains(model_card, "Где используется")
+        product_card = self.card(product)
+        self.assertContains(product_card, f'<a class="link" href="{model.get_absolute_url()}">Каменная кладка</a>')
+        self.assertContains(product_card, model.viewer_url)
+        self.assertContains(product_card, "Форма клетки")
+        # Файл модели заменяют и скачивают только в её карточке.
+        self.assertNotContains(product_card, 'id="resource-stl"')
+        self.assertNotContains(product_card, reverse("library:model_download", args=[model.pk]))
+
+    def test_chosen_model_creates_only_the_product(self):
+        """Сценарии: изделие из модели каталога; два изделия на одной модели."""
+        model = self.import_model(name="Пол")
+        files = self.stored_files()
+
+        self.save(model_id=model.pk, name="Первая")
+        self.save(model_id=model.pk, name="Вторая")
+
+        self.assertEqual(self.counts(), (1, 2, 0))
+        self.assertEqual(self.stored_files(), files)
+        card = self.card(model)
+        for product in Product.objects.all():
+            self.assertEqual(product.model, model)
+            self.assertContains(card, f'href="{product.get_absolute_url()}">{product.name}</a>')
+        catalog = reverse("library:catalog")
+        self.assertContains(self.client.get(f"{catalog}?type=products"), 'class="card"', count=2)
+        self.assertContains(self.client.get(f"{catalog}?type=models"), 'class="card"', count=1)
+
+    def test_copy_of_existing_file_offers_existing_model_or_separate_import(self):
+        """Сценарии: при дубликате использовать существующую модель или продолжить импорт."""
+        existing = self.import_model(name="Пол")
+        before = StlModel.objects.values().get()
+
+        check = self.check(box_stl(), file_name="copy.stl")
+        self.assertContains(check, "уже есть в библиотеке")
+        self.assertContains(check, f'data-use-model="{existing.pk}" data-slot="model"')
+        self.assertContains(check, 'name="allow_duplicate" value="1"')
+
+        refused = self.save(box_stl(), name="Без решения")
+        self.assertContains(refused, "уже есть в библиотеке")
+        self.assertEqual(self.counts(), (1, 0, 0))
+
+        self.save(model_id=existing.pk, name="На существующей")
+        self.assertEqual(Product.objects.get().model, existing)
+        self.assertEqual(StlModel.objects.count(), 1)
+
+        self.save(box_stl(), name="На отдельной", allow_duplicate="1")
+        separate = Product.objects.get(name="На отдельной").model
+        self.assertNotEqual(separate, existing)
+        self.assertEqual(StlModel.objects.values().get(pk=existing.pk), before)
+
+    def test_product_without_model_is_refused(self):
+        """Сценарий: создать изделие без модели нельзя."""
+        for response in (self.check(), self.save(), self.save(model_id=999)):
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'id="import-save"')
+        self.assertContains(self.save(), "Укажите модель")
+        self.assertContains(self.save(model_id=999), "Выбранная модель не найдена")
+        self.assertEqual(self.counts(), (0, 0, 0))
+
+    def test_refused_save_keeps_entered_values_and_creates_nothing(self):
         response = self.save(box_stl(), preview=None, name="Моя плита", description="Черновик")
         self.assertContains(response, "Превью не получено")
         self.assertContains(response, 'value="Моя плита"')
         self.assertContains(response, "Черновик")
         self.assertContains(response, f'<option value="{self.group.pk}" selected>')
-
-    def test_preview_and_download_return_stored_bytes(self):
-        stl = box_stl()
-        self.save(stl, file_name="Плита пола.stl")
-        tile = Resource.objects.get()
-
-        preview = self.client.get(reverse("library:resource_preview", args=[tile.pk]))
-        self.assertEqual(b"".join(preview.streaming_content), PNG)
-
-        download = self.client.get(reverse("library:resource_download", args=[tile.pk]))
-        self.assertEqual(b"".join(download.streaming_content), stl)
-        self.assertIn("attachment", download["Content-Disposition"])
+        self.assertContains(self.save(box_stl(), technical_group_id=""), "Выберите группу")
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.stored_files(), [])
 
 
-class BatchImportPageTests(MediaCase):
-    def setUp(self):
-        super().setUp()
-        self.group = services.create_technical_group("Стандарт")
+class BatchImportPageTests(ImportPageCase):
+    catalog_type = "products"
 
-    def send(self, stl_bytes, file_name, preview=PNG, **fields):
-        data = {"kind": "tile", "technical_group_id": self.group.pk, **fields}
-        data["stl"] = SimpleUploadedFile(file_name, stl_bytes)
-        if preview:
-            data["preview"] = SimpleUploadedFile("preview.png", preview)
-        return self.client.post(reverse("library:resource_import_item"), data)
+    def send(self, stl_bytes, file_name, **fields):
+        fields.setdefault("technical_group_id", self.group.pk)
+        return self.upload("resource_import_item", stl_bytes, file_name, **fields)
 
     def test_import_window_offers_one_file_while_batch_is_switched_off(self):
-        page = self.client.get(reverse("library:catalog"), {"type": "models"})
-        self.assertNotContains(page, "multiple")
+        for catalog_type in ("products", "models", "modules"):
+            page = self.client.get(reverse("library:catalog"), {"type": catalog_type})
+            self.assertNotContains(page, "multiple")
 
     def test_common_fields_have_no_name_and_description(self):
         services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        response = self.client.get(reverse("library:resource_import_batch"))
+        batch = reverse("library:resource_import_batch")
+        response = self.client.get(batch, {"type": "products"})
         self.assertContains(response, 'name="technical_group_id"')
         self.assertContains(response, "Камень")
         self.assertNotContains(response, 'name="name"')
         self.assertNotContains(response, 'name="description"')
+        self.assertNotContains(self.client.get(batch, {"type": "modules"}), "technical_group_id")
+        self.assertEqual(self.client.get(batch).status_code, 404)
 
-    def test_each_file_becomes_a_resource_with_common_properties(self):
+    def test_each_file_becomes_a_model_and_a_product_with_common_properties(self):
         """Сценарий: три STL одной отправкой с общей группой, коллекцией и тегом."""
         collection = services.create_collection("Катакомбы", self.group.pk)
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         originals = {f"Плита {size}.stl": box_stl(extents=(size, size, 5)) for size in (20, 30, 40)}
 
         for file_name, stl in originals.items():
-            response = self.send(
-                stl, file_name, collections=[collection.pk], tags=[tag.pk]
-            )
-            tile = Resource.objects.get(name=file_name.removesuffix(".stl"))
-            self.assertContains(response, reverse("library:resource_detail", args=[tile.pk]))
-            with tile.stl.open("rb") as stored:
-                self.assertEqual(stored.read(), stl)
-            self.assertEqual(tile.technical_group, self.group)
-            self.assertEqual(list(tile.collections.all()), [collection])
-            self.assertEqual(list(tile.tags.all()), [tag])
-        self.assertEqual(Resource.objects.count(), 3)
+            response = self.send(stl, file_name, collections=[collection.pk], tags=[tag.pk])
+            product = Product.objects.get(name=file_name.removesuffix(".stl"))
+            self.assertContains(response, reverse("library:product_detail", args=[product.pk]))
+            self.assertEqual(stored(product.model), stl)
+            self.assertEqual(product.model.name, product.name)
+            self.assertEqual(product.technical_group, self.group)
+            self.assertEqual(list(product.collections.all()), [collection])
+            self.assertEqual(list(product.tags.all()), [tag])
+        self.assertEqual(self.counts(), (3, 3, 0))
 
     def test_rejected_file_does_not_stop_the_others(self):
-        """Сценарий: среди файлов есть нечитаемый и файл с замечаниями."""
+        """Сценарий: среди файлов есть нечитаемый и файл с незамкнутой поверхностью."""
         self.assertContains(self.send(b"not an stl", "broken.stl"), "не удалось прочитать")
         self.assertContains(self.send(box_stl(), "no-preview.stl", preview=None), "Превью не получено")
-        self.assertFalse(Resource.objects.exists())
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.stored_files(), [])
 
         warned = self.send(problem_stl("open_surface"), "open.stl")
         self.assertContains(warned, "Поверхность не замкнута")
         self.send(box_stl(), "good.stl")
-        self.assertEqual(sorted(Resource.objects.values_list("name", flat=True)), ["good", "open"])
+        self.assertEqual(sorted(Product.objects.values_list("name", flat=True)), ["good", "open"])
 
     def test_duplicate_is_skipped_until_confirmed(self):
-        """Сценарий: файл уже есть в библиотеке или повторяется среди выбранных."""
+        """Сценарий: копия уже импортированного STL и «Импортировать отдельно»."""
         self.send(box_stl(), "floor.stl")
-        first = Resource.objects.get()
+        first = StlModel.objects.get()
 
         skipped = self.send(box_stl(), "copy.stl")
-        self.assertContains(skipped, reverse("library:resource_detail", args=[first.pk]))
+        self.assertContains(skipped, reverse("library:model_detail", args=[first.pk]))
         self.assertContains(skipped, "Импортировать отдельно")
-        self.assertEqual(Resource.objects.count(), 1)
+        self.assertEqual(self.counts(), (1, 1, 0))
 
         self.send(box_stl(), "copy.stl", allow_duplicate="1")
-        self.assertEqual(sorted(Resource.objects.values_list("name", flat=True)), ["copy", "floor"])
+        self.assertEqual(sorted(StlModel.objects.values_list("name", flat=True)), ["copy", "floor"])
+        self.assertEqual(self.counts(), (2, 2, 0))
 
-    def test_element_ignores_tile_fields(self):
-        self.send(box_stl(), "Люк.stl", kind="element")
-        element = Resource.objects.get()
-        self.assertEqual(element.kind, Resource.Kind.ELEMENT)
-        self.assertIsNone(element.technical_group)
+    def test_models_and_modules_tabs_create_their_own_resources(self):
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        self.catalog_type = "models"
+        self.send(box_stl(), "Заготовка.stl", tags=[tag.pk])
+        blank = StlModel.objects.get()
+        self.assertEqual(list(blank.tags.all()), [tag])
+        self.assertEqual(self.counts(), (1, 0, 0))
+
+        self.catalog_type = "modules"
+        self.send(box_stl(extents=(10, 10, 2)), "Люк.stl", tags=[tag.pk])
+        module = Module.objects.get()
+        self.assertEqual((module.name, module.model.name, module.cutter), ("Люк", "Люк", None))
+        self.assertEqual(list(module.tags.all()), [tag])
+        self.assertFalse(module.model.tags.exists())

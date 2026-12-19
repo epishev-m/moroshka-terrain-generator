@@ -1,6 +1,7 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
 import { autosize } from "./autosize.js";
+import { setupPicker } from "./picker.js";
 
 const dialog = document.getElementById("resource-dialog");
 const form = document.getElementById("resource-form");
@@ -8,17 +9,13 @@ const closeUrl = document.getElementById("resource-close").href;
 const container = document.getElementById("resource-viewer");
 const status = container.nextElementSibling;
 const tabs = document.getElementById("viewer-tabs");
-const fileInput = document.getElementById("resource-stl");
-const previewInput = document.getElementById("resource-preview");
-const report = document.getElementById("resource-file");
-const facts = document.getElementById("resource-file-facts");
 const save = document.getElementById("resource-save");
 const primaryUrl = container.dataset.model;
 
 // Окно открывается раньше просмотра: в скрытом окне кадр считается по нулевому размеру.
 dialog.showModal();
 
-// Подтверждения удаления открываются окнами поверх карточки.
+// Подтверждение удаления открывается окном поверх карточки.
 document.querySelector("dialog[data-open]")?.showModal();
 document.addEventListener("click", (event) => {
   const opener = event.target.closest("[data-confirm]");
@@ -63,7 +60,7 @@ dialog.addEventListener("close", () => {
   location.href = closeUrl;
 });
 
-// У выреза, перенесённого из полей модуля, превью нет: карточка рисует его
+// У модели, перенесённой из прежних полей выреза, превью нет: карточка рисует его
 // при первом открытии и отдаёт серверу.
 async function savePreview(geometry) {
   try {
@@ -82,12 +79,12 @@ async function load(url) {
   return parseSTL(await response.arrayBuffer());
 }
 
-// Модуль и его вырез показываются на вкладках одного окна. Вырез загружается
+// Деталь модуля и его вырез показываются на вкладках одного окна. Вырез загружается
 // при первом открытии своей вкладки.
 const models = new Map();
 let viewer = null;
 let current = null;
-// Файл, выбранный на замену: до сохранения он показан вместо текущей модели ресурса.
+// Файл, выбранный в карточке модели на замену: до сохранения он показан вместо текущего.
 let replacement = null;
 
 async function show(url) {
@@ -121,80 +118,161 @@ tabs?.addEventListener("click", (event) => {
   if (button) show(button.dataset.model);
 });
 
-// Замена файла устроена как выбор файла при импорте: браузер показывает модель и
-// рисует превью, сервер проверяет файл. Сам файл уходит на сервер при сохранении.
-const currentReport = report.innerHTML;
-const currentFacts = facts.innerHTML;
-
-function showCurrentFile() {
-  report.innerHTML = currentReport;
-  facts.innerHTML = currentFacts;
-}
-let generation = 0;
-
 function fill(input, blob) {
   const transfer = new DataTransfer();
   if (blob) transfer.items.add(new File([blob], "preview.png", { type: "image/png" }));
   input.files = transfer.files;
 }
 
-function dropReplacement() {
-  generation += 1;
-  fill(previewInput, null);
-  save.disabled = false;
-  replacement?.dispose();
-  replacement = null;
-  show(current);
-}
+// Замена файла в карточке модели устроена как выбор файла при импорте: браузер
+// показывает модель и рисует превью, сервер проверяет файл. Сам файл уходит на сервер при сохранении.
+function setupReplacement() {
+  const fileInput = document.getElementById("resource-stl");
+  if (!fileInput) return;
+  const previewInput = document.getElementById("resource-preview");
+  const report = document.getElementById("resource-file");
+  const facts = document.getElementById("resource-file-facts");
+  const currentReport = report.innerHTML;
+  const currentFacts = facts.innerHTML;
+  let generation = 0;
 
-function keepCurrentFile() {
-  fileInput.value = "";
-  dropReplacement();
-}
-
-// Этот обработчик срабатывает раньше запроса HTMX на проверку: модуль выполняется
-// до DOMContentLoaded, а HTMX вешает свои обработчики после него.
-fileInput.addEventListener("change", async () => {
-  const file = fileInput.files[0];
-  dropReplacement();
-  if (!file) {
-    showCurrentFile();
-    return;
+  function showCurrentFile() {
+    report.innerHTML = currentReport;
+    facts.innerHTML = currentFacts;
   }
-  const started = generation;
-  // Без превью файл не заменить: кнопка ждёт его.
-  save.disabled = true;
-  try {
-    const parsed = parseSTL(await file.arrayBuffer());
-    if (started !== generation) {
-      parsed.dispose();
+
+  function dropReplacement() {
+    generation += 1;
+    fill(previewInput, null);
+    save.disabled = false;
+    replacement?.dispose();
+    replacement = null;
+    show(current);
+  }
+
+  function keepCurrentFile() {
+    fileInput.value = "";
+    dropReplacement();
+  }
+
+  // Этот обработчик срабатывает раньше запроса HTMX на проверку: модуль выполняется
+  // до DOMContentLoaded, а HTMX вешает свои обработчики после него.
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    dropReplacement();
+    if (!file) {
+      showCurrentFile();
       return;
     }
-    replacement = parsed;
-    await show(primaryUrl);
-    const blob = await renderPreview(parsed);
-    if (started !== generation) return;
-    fill(previewInput, blob);
-    save.disabled = false;
-  } catch (error) {
-    if (started !== generation) return;
-    status.textContent = "Браузер не смог показать новый файл, превью не создано. Без превью файл не заменить.";
-    status.hidden = false;
-  }
-});
+    const started = generation;
+    // Без превью файл не заменить: кнопка ждёт его.
+    save.disabled = true;
+    try {
+      const parsed = parseSTL(await file.arrayBuffer());
+      if (started !== generation) {
+        parsed.dispose();
+        return;
+      }
+      replacement = parsed;
+      await show(primaryUrl);
+      const blob = await renderPreview(parsed);
+      if (started !== generation) return;
+      fill(previewInput, blob);
+      save.disabled = false;
+    } catch (error) {
+      if (started !== generation) return;
+      status.textContent = "Браузер не смог показать новый файл, превью не создано. Без превью файл не заменить.";
+      status.hidden = false;
+    }
+  });
 
-form.addEventListener("htmx:beforeRequest", (event) => {
-  if (!fileInput.files.length) event.preventDefault();
-});
-// Отклонённый файл не должен уйти на сервер при сохранении свойств.
-report.addEventListener("htmx:afterSwap", () => {
-  if (report.querySelector("[data-rejected]")) keepCurrentFile();
-});
-facts.addEventListener("click", (event) => {
-  if (!event.target.closest("[data-keep-file]")) return;
-  keepCurrentFile();
-  showCurrentFile();
-});
+  form.addEventListener("htmx:beforeRequest", (event) => {
+    if (!fileInput.files.length) event.preventDefault();
+  });
+  // Отклонённый файл не должен уйти на сервер при сохранении свойств.
+  report.addEventListener("htmx:afterSwap", () => {
+    if (report.querySelector("[data-rejected]")) keepCurrentFile();
+  });
+  facts.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-keep-file]")) return;
+    keepCurrentFile();
+    showCurrentFile();
+  });
+}
+setupReplacement();
+
+// Смена модели в карточке изделия или модуля. Модель из каталога назначается сразу.
+// Новый файл сначала проверяет сервер: итог, предупреждения и дубликаты видны в окне
+// до сохранения. Обе дороги отправляют одну форму.
+function setupLinks() {
+  const linkForm = document.getElementById("link-form");
+  if (!linkForm) return;
+  const linkDialog = document.getElementById("link-dialog");
+  const slotInput = document.getElementById("link-slot");
+  const idInput = document.getElementById("link-model-id");
+  const fileInput = document.getElementById("link-stl");
+  const previewInput = document.getElementById("link-preview");
+  const report = document.getElementById("link-report");
+  const linkSave = document.getElementById("link-save");
+  let previewReady = false;
+  let generation = 0;
+
+  function syncSave() {
+    const accepted = report.children.length > 0 && !report.querySelector("[data-rejected]");
+    linkSave.disabled = !(previewReady && accepted);
+  }
+
+  function assignExisting(slot, id) {
+    slotInput.value = slot;
+    fileInput.value = "";
+    fill(previewInput, null);
+    idInput.value = id;
+    linkForm.submit();
+  }
+
+  setupPicker(assignExisting);
+
+  document.addEventListener("click", (event) => {
+    const upload = event.target.closest("[data-upload-slot]");
+    if (upload) {
+      slotInput.value = upload.dataset.uploadSlot;
+      idInput.value = "";
+      fileInput.click();
+    }
+    const use = event.target.closest("#link-report [data-use-model]");
+    if (use) assignExisting(slotInput.value, use.dataset.useModel);
+  });
+
+  fileInput.addEventListener("change", async () => {
+    const started = ++generation;
+    const file = fileInput.files[0];
+    previewReady = false;
+    fill(previewInput, null);
+    report.replaceChildren();
+    syncSave();
+    if (!file) return;
+    if (!linkDialog.open) linkDialog.showModal();
+    try {
+      const parsed = parseSTL(await file.arrayBuffer());
+      const blob = await renderPreview(parsed);
+      parsed.dispose();
+      if (started !== generation) return;
+      fill(previewInput, blob);
+      previewReady = true;
+      syncSave();
+    } catch (error) {
+      // Причину отказа назовёт сервер при проверке.
+    }
+  });
+  report.addEventListener("htmx:afterSwap", syncSave);
+  // Закрытое окно не должно оставить файл, который уйдёт при выборе модели из каталога.
+  linkDialog.addEventListener("close", () => {
+    generation += 1;
+    fileInput.value = "";
+    report.replaceChildren();
+  });
+}
+setupLinks();
 
 const geometry = await show(primaryUrl);
 if (geometry && container.dataset.previewUrl) savePreview(geometry);

@@ -7,7 +7,8 @@
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
+from django.urls import reverse
 
 import geometry
 
@@ -97,29 +98,21 @@ class Tag(NamedModel):
 
 
 class CatalogType(models.TextChoices):
-    """Типы в меню каталога. В базе не хранятся: тип следует из вида ресурса."""
+    """Типы в меню каталога. В базе не хранятся: тип следует из класса ресурса."""
 
-    MODELS = "models", "Готовые модели"
-    TEMPLATES = "templates", "Шаблоны"
+    PRODUCTS = "products", "Изделия"
+    MODELS = "models", "Модели"
     MODULES = "modules", "Модули"
-    CUTTERS = "cutters", "Вырезы"
 
 
-class Resource(NamedModel):
-    """Плитка, шаблон, модуль или вырез: одна карточка каталога с одним текущим STL."""
+class StlModel(NamedModel):
+    """Модель: один STL-файл. Роль (деталь, вырез, модель изделия) задают только ссылки на неё."""
 
-    class Kind(models.TextChoices):
-        TILE = "tile", "Модель"
-        TEMPLATE = "template", "Шаблон"
-        ELEMENT = "element", "Модуль"
-        CUTTER = "cutter", "Вырез"
+    catalog_type = CatalogType.MODELS
+    kind_label = "Модель"
 
-    class CellShape(models.TextChoices):
-        RECTANGLE = "rectangle", "Прямоугольник"
-
-    kind = models.CharField("тип", max_length=16, choices=Kind.choices)
     description = models.TextField("описание", blank=True)
-    tags = models.ManyToManyField(Tag, blank=True, related_name="resources", verbose_name="теги")
+    tags = models.ManyToManyField(Tag, blank=True, related_name="stl_models", verbose_name="теги")
 
     # Исходный STL хранится байт в байт. Всё ниже до превью — производные данные,
     # их обновляет только сервис импорта и замены.
@@ -130,92 +123,41 @@ class Resource(NamedModel):
     size_y_mm = models.FloatField("габарит Y, мм")
     size_z_mm = models.FloatField("габарит Z, мм")
     geometry_report = models.JSONField("результаты проверки", default=dict)
-    # Пустое только у вырезов, перенесённых из полей модуля: превью рисует браузер,
-    # и оно появляется при первом открытии карточки.
+    # Пустое только у вырезов, перенесённых миграцией 0004 из полей модуля: превью
+    # рисует браузер, и оно появляется при первом открытии карточки.
     preview = models.FileField("превью", upload_to="previews/", blank=True)
-
-    # Только для модулей: вырез — ресурс с объёмом, который вычитают из плитки перед
-    # установкой модуля. Его STL лежит в тех же координатах, что и STL модуля.
-    cutter = models.ForeignKey(
-        "self",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="modules",
-        verbose_name="вырез",
-    )
-
-    # Только для плиток. У шаблона, модуля и выреза нет группы, коллекций и формы клетки.
-    technical_group = models.ForeignKey(
-        TechnicalGroup,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="tiles",
-        verbose_name="техническая группа",
-    )
-    collections = models.ManyToManyField(
-        Collection, blank=True, related_name="tiles", verbose_name="коллекции"
-    )
-    cell_shape = models.CharField(
-        "форма клетки", max_length=16, choices=CellShape.choices, blank=True
-    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name_normalized", "id"]
-        verbose_name = "ресурс"
-        verbose_name_plural = "ресурсы"
-        constraints = [
-            models.CheckConstraint(
-                condition=(
-                    Q(
-                        kind="tile",
-                        technical_group__isnull=False,
-                        cell_shape="rectangle",
-                        cutter__isnull=True,
-                    )
-                    | Q(kind="element", technical_group__isnull=True, cell_shape="")
-                    | Q(
-                        kind__in=["template", "cutter"],
-                        technical_group__isnull=True,
-                        cell_shape="",
-                        cutter__isnull=True,
-                    )
-                ),
-                name="resource_tile_fields_match_kind",
-                violation_error_message=(
-                    "Плитке нужны техническая группа и форма клетки. У шаблона, модуля и выреза "
-                    "нет группы и формы клетки. Вырез привязывают только к модулю."
-                ),
-            ),
-        ]
+        verbose_name = "модель"
+        verbose_name_plural = "модели"
+
+    def get_absolute_url(self):
+        return reverse("library:model_detail", args=[self.pk])
 
     @property
-    def is_tile(self):
-        return self.kind == self.Kind.TILE
+    def preview_model(self):
+        return self
 
     @property
-    def is_template(self):
-        return self.kind == self.Kind.TEMPLATE
+    def _version(self):
+        # После замены STL браузер не должен показать прежние данные из кэша.
+        return self.stl_sha256[:12]
 
     @property
-    def is_module(self):
-        return self.kind == self.Kind.ELEMENT
+    def viewer_url(self):
+        return f"{reverse('library:model_file', args=[self.pk])}?v={self._version}"
 
     @property
-    def is_cutter(self):
-        return self.kind == self.Kind.CUTTER
+    def preview_url(self):
+        return f"{reverse('library:model_preview', args=[self.pk])}?v={self._version}"
 
     @property
-    def catalog_type(self):
-        if self.is_cutter:
-            return CatalogType.CUTTERS
-        if self.is_module:
-            return CatalogType.MODULES
-        return CatalogType.TEMPLATES if self.is_template else CatalogType.MODELS
+    def size_mm(self):
+        return (self.size_x_mm, self.size_y_mm, self.size_z_mm)
 
     @property
     def geometry_warnings(self):
@@ -228,3 +170,90 @@ class Resource(NamedModel):
             return []
         failed = [geometry.GeometryWarning(**w) for w in self.geometry_report["warnings"]]
         return geometry.passed_checks(failed)
+
+
+class Module(NamedModel):
+    """Деталь, которую встраивают в изделие. Своего файла нет: геометрия — у моделей."""
+
+    catalog_type = CatalogType.MODULES
+    kind_label = "Модуль"
+
+    description = models.TextField("описание", blank=True)
+    tags = models.ManyToManyField(Tag, blank=True, related_name="modules", verbose_name="теги")
+    model = models.ForeignKey(
+        StlModel, on_delete=models.PROTECT, related_name="part_modules", verbose_name="модель детали"
+    )
+    # Объём, который вычитают из изделия перед установкой детали. Лежит в координатах детали.
+    cutter = models.ForeignKey(
+        StlModel,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cutter_modules",
+        verbose_name="модель выреза",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name_normalized", "id"]
+        verbose_name = "модуль"
+        verbose_name_plural = "модули"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(cutter__isnull=True) | ~Q(cutter=F("model")),
+                name="module_cutter_differs_from_model",
+                violation_error_message="Модель детали и модель выреза должны быть разными.",
+            ),
+        ]
+
+    def get_absolute_url(self):
+        return reverse("library:module_detail", args=[self.pk])
+
+    @property
+    def preview_model(self):
+        return self.model
+
+
+class Product(NamedModel):
+    """Готовая к печати вещь, в первой версии плитка 1×1. Своего файла нет."""
+
+    catalog_type = CatalogType.PRODUCTS
+    kind_label = "Изделие"
+
+    class CellShape(models.TextChoices):
+        RECTANGLE = "rectangle", "Прямоугольник"
+
+    description = models.TextField("описание", blank=True)
+    tags = models.ManyToManyField(Tag, blank=True, related_name="products", verbose_name="теги")
+    model = models.ForeignKey(
+        StlModel, on_delete=models.PROTECT, related_name="products", verbose_name="модель"
+    )
+    technical_group = models.ForeignKey(
+        TechnicalGroup,
+        on_delete=models.PROTECT,
+        related_name="products",
+        verbose_name="техническая группа",
+    )
+    collections = models.ManyToManyField(
+        Collection, blank=True, related_name="products", verbose_name="коллекции"
+    )
+    cell_shape = models.CharField(
+        "форма клетки", max_length=16, choices=CellShape.choices, default=CellShape.RECTANGLE
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name_normalized", "id"]
+        verbose_name = "изделие"
+        verbose_name_plural = "изделия"
+
+    def get_absolute_url(self):
+        return reverse("library:product_detail", args=[self.pk])
+
+    @property
+    def preview_model(self):
+        return self.model

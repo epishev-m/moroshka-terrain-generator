@@ -19,7 +19,7 @@
           {% endfor %}
         </select>
       </label>
-      {% if record.tile_count %}<p class="muted">Перенос в другую группу доступен только для пустой коллекции.</p>{% endif %}
+      {% if record.product_count %}<p class="muted">Перенос в другую группу доступен только для пустой коллекции.</p>{% endif %}
       <label>Описание <textarea name="description" rows="3">{{ d.description }}</textarea></label>
       <div class="toolbar"><button class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
     </form>
@@ -30,7 +30,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="delete">
       <input type="hidden" name="id" value="{{ record.id }}">
-      <p>Удалить коллекцию «{{ record.name }}»? Плиток в ней: {{ record.tile_count }}. Они останутся в библиотеке и в других коллекциях.</p>
+      <p>Удалить коллекцию «{{ record.name }}»? Изделий в ней: {{ record.product_count }}. Они останутся в библиотеке и в других коллекциях.</p>
       <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
     </form>
     {% endif %}
@@ -40,13 +40,13 @@
         <dt>ID</dt><dd>{{ record.id }}</dd>
         {% if record.description %}<dt>Описание</dt><dd>{{ record.description }}</dd>{% endif %}
         <dt>Группа</dt><dd>{{ record.technical_group.name }}</dd>
-        <dt>Плиток</dt><dd>{{ record.tile_count }}</dd>
+        <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
       </dl>
       {% if mode == "view" %}<div class="toolbar"><a class="button with-icon" href="?mode=edit&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="edit" %}Изменить</a></div>{% endif %}
     </div>
     <div class="panel">
-      <h2>Плитки</h2>
-      {% include "library/_admin_related.html" with empty="В коллекции нет плиток." %}
+      <h2>Изделия</h2>
+      {% include "library/_admin_related.html" with empty="В коллекции нет изделий." %}
     </div>
     {% endif %}
   </div>
@@ -65,7 +65,7 @@
     <a class="module" href="?mode=view&amp;id={{ collection.id }}">
       <svg viewBox="0 0 48 48"><path d="M6 14H42V42H6Z M10 8H38 M14 22H34 M14 30H28"/></svg>
       <h2>{{ collection.name }}</h2>
-      <ul class="stats"><li>Группа: {{ collection.technical_group.name }}</li><li>Плиток: {{ collection.tile_count }}</li></ul>
+      <ul class="stats"><li>Группа: {{ collection.technical_group.name }}</li><li>Изделий: {{ collection.product_count }}</li></ul>
       <span>Открыть →</span>
     </a>
     {% endfor %}

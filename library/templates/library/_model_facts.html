@@ -1,0 +1,8 @@
+{% load library_format %}
+{# Измеренные данные модели строками таблицы: сохранённой модели или проверенного файла. #}
+<dt>Габариты</dt>
+<dd>{{ facts.size_mm.0|mm }} × {{ facts.size_mm.1|mm }} × {{ facts.size_mm.2|mm }} мм</dd>
+{% if facts.triangle_count %}<dt>Треугольников</dt>
+<dd>{{ facts.triangle_count }}</dd>{% endif %}
+{% if facts.passed %}<dt>Валидация геометрии</dt>
+<dd><ul class="checks">{% for name in facts.passed %}<li><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.5 3.5L17 9"/></svg>{{ name }}</li>{% endfor %}</ul></dd>{% endif %}

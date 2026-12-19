@@ -669,3 +669,14 @@ form.htmx-request #import-save, form.htmx-request #resource-save { pointer-event
   .sub { order: 1; display: flex; flex-wrap: wrap; flex: 0 0 calc(100% + 56px); margin: 0 -56px 0 0; padding: 0; border: 0; }
   .nav .foot { display: none; }
 }
+
+/* Выбор модели из каталога и ссылки на модели в окнах импорта и карточки */
+.actions.centered { justify-content: center; margin-top: 0; }
+.row-buttons { display: inline-flex; flex: none; gap: 6px; }
+.picker-list { display: grid; gap: 8px; margin-top: 14px; max-height: 50vh; overflow-y: auto; }
+.picker-list .picked { display: flex; align-items: center; gap: 12px; padding: 8px; text-align: left; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: inherit; }
+.picker-list .picked:hover { border-color: #6c9982; }
+.picker-list .picked .art { flex: none; width: 72px; height: 56px; }
+.picker-list .picked b, .picker-list .picked small { display: block; overflow-wrap: anywhere; }
+.picker-list .picked small { color: var(--muted); }
+#picker-form input[type=search] { width: 100%; margin-bottom: 12px; }

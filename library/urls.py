@@ -4,6 +4,8 @@ from . import views
 
 app_name = "library"
 
+# У моделей, изделий и модулей свои идентификаторы, поэтому тип стоит в адресе карточки.
+# Файл и превью есть только у модели.
 urlpatterns = [
     path("", views.home, name="home"),
     path("library/", views.catalog, name="catalog"),
@@ -11,11 +13,15 @@ urlpatterns = [
     path("library/import/check/", views.resource_import_check, name="resource_import_check"),
     path("library/import/batch/", views.resource_import_batch, name="resource_import_batch"),
     path("library/import/item/", views.resource_import_item, name="resource_import_item"),
-    path("library/<int:pk>/", views.resource_detail, name="resource_detail"),
-    path("library/<int:pk>/replace/check/", views.resource_replace_check, name="resource_replace_check"),
-    path("library/<int:pk>/model.stl", views.resource_model, name="resource_model"),
-    path("library/<int:pk>/preview.png", views.resource_preview, name="resource_preview"),
-    path("library/<int:pk>/download/", views.resource_download, name="resource_download"),
+    path("library/link/check/", views.link_check, name="link_check"),
+    path("library/models/pick/", views.model_picker, name="model_picker"),
+    path("library/models/<int:pk>/", views.model_detail, name="model_detail"),
+    path("library/models/<int:pk>/replace/check/", views.model_replace_check, name="model_replace_check"),
+    path("library/models/<int:pk>/model.stl", views.model_file, name="model_file"),
+    path("library/models/<int:pk>/preview.png", views.model_preview, name="model_preview"),
+    path("library/models/<int:pk>/download/", views.model_download, name="model_download"),
+    path("library/products/<int:pk>/", views.product_detail, name="product_detail"),
+    path("library/modules/<int:pk>/", views.module_detail, name="module_detail"),
     path("admin/", views.admin_home, name="admin_home"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),
     path("admin/groups/", views.admin_groups, name="admin_groups"),

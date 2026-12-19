@@ -1,0 +1,8 @@
+{# Строка источника модели в окне импорта: файл или модель из каталога, рядом кнопки смены. #}
+{% if facts.model %}<dt>Модель</dt>
+<dd class="file-row"><span><a class="link" href="{{ facts.model.get_absolute_url }}">{{ facts.model.name }}</a> · ID {{ facts.model.pk }}</span>{% else %}<dt>Файл</dt>
+<dd class="file-row"><span>{{ facts.file_name }}</span>{% endif %}
+  <span class="row-buttons"><label for="{{ input }}" class="file-button with-icon small" title="Загрузить другой файл" aria-label="Загрузить другой файл"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></label>{% if chosen_type != "models" %}<button type="button" class="with-icon small" data-pick-open="{{ slot }}" title="Выбрать из каталога" aria-label="Выбрать из каталога">{% include "library/_icon.html" with icon="view" %}</button>{% endif %}</span>
+</dd>
+{% if facts.model %}<dt>Файл</dt>
+<dd>{{ facts.file_name }}</dd>{% endif %}

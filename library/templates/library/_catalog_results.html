@@ -5,22 +5,24 @@
   <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
   {% else %}
   <p>В разделе «{{ title }}» пока нет ресурсов.</p>
-  <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}Импортировать STL</button>
+  <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}{% if chosen_type == "products" %}Создать изделие{% elif chosen_type == "modules" %}Создать модуль{% else %}Импортировать STL{% endif %}</button>
   {% endif %}
 </div>
 {% endif %}
 <div class="grid">
   {% for resource in resources %}
-  <a class="card" href="{% url 'library:resource_detail' resource.pk %}">
+  {# Изделие и модуль показывают превью своей модели, у модуля — детали. #}
+  {% with shown=resource.preview_model %}
+  <a class="card" href="{{ resource.get_absolute_url }}">
     <div class="art">
-      {% if resource.preview %}<img src="{% url 'library:resource_preview' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" alt="" loading="lazy">{% endif %}
-      {% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}
+      {% if shown.preview %}<img src="{{ shown.preview_url }}" alt="" loading="lazy">{% endif %}
     </div>
     <div class="info">
-      <small>{{ resource.get_kind_display }}{% if resource.is_tile %} · 1×1{% endif %}</small>
+      <small>{{ resource.kind_label }}{% if chosen_type == "products" %} · 1×1{% endif %}</small>
       <b>{{ resource.name }}</b>
       {% for tag in resource.tags.all %}<span class="chip">{{ tag.name }}</span>{% endfor %}
     </div>
   </a>
+  {% endwith %}
   {% endfor %}
 </div>

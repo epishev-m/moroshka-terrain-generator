@@ -1,0 +1,12 @@
+{# Ответ на проверку файла, загруженного в карточке изделия или модуля вместо текущей модели. #}
+{% if error %}<p class="alert" role="alert" data-rejected>{{ error.message }} Ресурс не изменён.</p>
+{% else %}
+<p class="muted">Файл станет новой моделью каталога. Прежняя модель останется в каталоге.</p>
+<dl class="facts aligned">
+  <dt>Файл</dt>
+  <dd>{{ facts.file_name }}</dd>
+  {% include "library/_model_facts.html" %}
+</dl>
+{% if facts.warnings %}<ul class="warnings">{% for warning in facts.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+{% include "library/_duplicates.html" with use_existing=True allow_name="allow_duplicate" %}
+{% endif %}

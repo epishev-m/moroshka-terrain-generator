@@ -1,19 +1,19 @@
-{# Название и описание стоят в таблице данных файла, здесь только свойства. #}
-{% if not resource or resource.is_tile %}
-<fieldset data-tile-only>
+{# Название и описание стоят в таблице данных выше, здесь только свойства. Группа и коллекции есть только у изделия. #}
+{% if chosen_type == "products" %}
+<fieldset>
   <label>Группа
     <select name="technical_group_id" required>
       <option value="">Выберите группу…</option>
       {% for group in groups %}<option value="{{ group.id }}"{% if values.technical_group_id == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>{% endfor %}
     </select>
   </label>
-  {% if not groups %}<p class="muted">Групп пока нет. <a class="link" href="{% url 'library:admin_groups' %}">Создайте группу</a> и выберите файл заново.</p>{% endif %}
+  {% if not groups %}<p class="muted">Групп пока нет. <a class="link" href="{% url 'library:admin_groups' %}">Создайте группу</a> и откройте окно заново.</p>{% endif %}
   <div class="choices">
     <span>Коллекции</span>
     {% for group in groups %}{% for collection in group.collections.all %}
     <label class="check" data-group="{{ group.id }}"><input type="checkbox" name="collections" value="{{ collection.id }}"{% if collection.id|stringformat:"s" in chosen_collections %} checked{% endif %}>{{ collection.name }}</label>
     {% endfor %}{% endfor %}
-    <small>Показаны коллекции выбранной группы. Плитку можно оставить без коллекции.</small>
+    <small>Показаны коллекции выбранной группы. Изделие можно оставить без коллекции.</small>
   </div>
 </fieldset>
 {% endif %}

@@ -1,5 +1,5 @@
-{# Строка «Файл» в карточке: текущий файл или выбранный на замену. Сервер присылает её заново после проверки нового файла. #}
-{% if file_error %}<p class="alert" role="alert" data-rejected>{{ file_error.message }} Ресурс не изменён.</p>{% endif %}
+{# Строка «Файл» в карточке модели: текущий файл или выбранный на замену. Сервер присылает её заново после проверки нового файла. #}
+{% if file_error %}<p class="alert" role="alert" data-rejected>{{ file_error.message }} Модель не изменена.</p>{% endif %}
 <dl class="facts aligned joined">
   <dt>Файл</dt>
   <dd class="file-row">{{ file_name }}

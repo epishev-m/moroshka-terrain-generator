@@ -1,4 +1,4 @@
-<p class="muted">Каждый файл станет отдельным ресурсом с названием по имени файла. Свойства ниже получат все файлы, название и описание можно поправить в карточке.</p>
+<p class="muted">Каждый файл станет отдельной моделью{% if chosen_type == "products" %} и изделием со ссылкой на неё{% elif chosen_type == "modules" %} и модулем со ссылкой на неё, без выреза{% endif %}. Название берётся из имени файла. Свойства ниже получат все {% if chosen_type == "products" %}изделия{% elif chosen_type == "modules" %}модули{% else %}модели{% endif %}, название и описание можно поправить в карточке.</p>
 <fieldset id="batch-fields">
 {% include "library/_resource_fields.html" %}
 </fieldset>

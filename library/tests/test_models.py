@@ -3,26 +3,38 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 
-from library.models import Collection, Resource, Tag, TagGroup, TechnicalGroup, normalize_name
+from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup, normalize_name
+
+_hashes = iter(range(1, 10**6))
 
 
-def make_resource(**fields):
-    """Запись ресурса без файлов: тестам моделей хватает имён в полях."""
+def make_model(name="Модель", **fields):
+    """Запись модели без файлов: тестам правил хватает имён в полях."""
     defaults = dict(
-        name="Плита",
+        name=name,
         stl="stl/test.stl",
         stl_original_name="test.stl",
-        stl_sha256="0" * 64,
+        stl_sha256=f"{next(_hashes):064x}",
         size_x_mm=49.8,
         size_y_mm=49.8,
         size_z_mm=5.0,
         preview="previews/test.png",
     )
-    defaults.update(fields)
-    if defaults.get("kind", Resource.Kind.TILE) == Resource.Kind.TILE:
-        defaults.setdefault("kind", Resource.Kind.TILE)
-        defaults.setdefault("cell_shape", Resource.CellShape.RECTANGLE)
-    return Resource.objects.create(**defaults)
+    return StlModel.objects.create(**{**defaults, **fields})
+
+
+def make_product(name="Плита", group=None, model=None, tags=(), collections=()):
+    group = group or TechnicalGroup.objects.create(name="Группа")
+    product = Product.objects.create(name=name, technical_group=group, model=model or make_model(name))
+    product.tags.set(tags)
+    product.collections.set(collections)
+    return product
+
+
+def make_module(name="Люк", model=None, cutter=None, tags=()):
+    module = Module.objects.create(name=name, model=model or make_model(name), cutter=cutter)
+    module.tags.set(tags)
+    return module
 
 
 class NormalizedNameTests(TestCase):
@@ -62,62 +74,70 @@ class TagTests(TestCase):
             self.material.delete()
 
 
-class ResourceTests(TestCase):
+class EntityTests(TestCase):
     def setUp(self):
         self.group = TechnicalGroup.objects.create(name="Стандарт")
 
-    def test_tile_requires_technical_group(self):
+    def test_product_requires_model_and_group(self):
+        """Сценарий: изделие без модели создать нельзя."""
         with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(kind=Resource.Kind.TILE)
-
-    def test_only_tile_has_group(self):
-        for kind in (Resource.Kind.ELEMENT, Resource.Kind.TEMPLATE, Resource.Kind.CUTTER):
-            with self.subTest(kind), self.assertRaises(IntegrityError), transaction.atomic():
-                make_resource(kind=kind, technical_group=self.group)
-        self.assertTrue(make_resource(kind=Resource.Kind.TEMPLATE).is_template)
-        element = make_resource(kind=Resource.Kind.ELEMENT)
-        self.assertFalse(element.is_tile)
-
-    def test_only_element_links_to_cutter(self):
-        cutter = make_resource(kind=Resource.Kind.CUTTER)
-        element = make_resource(kind=Resource.Kind.ELEMENT, cutter=cutter)
+            Product.objects.create(name="Плита", technical_group=self.group)
         with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(kind=Resource.Kind.CUTTER, cutter=cutter)
+            Product.objects.create(name="Плита", model=make_model())
+        product = make_product(group=self.group)
+        self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
+
+    def test_module_requires_part_model_and_may_have_no_cutter(self):
+        """Сценарии: модуль без модели создать нельзя, деталь нельзя отвязать."""
         with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(technical_group=self.group, cutter=cutter)
+            Module.objects.create(name="Люк")
+        module = make_module()
+        self.assertIsNone(module.cutter)
+        module.model = None
         with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(kind=Resource.Kind.CUTTER, technical_group=self.group)
+            module.save()
 
-        cutter.delete()
+    def test_database_rejects_cutter_equal_to_part(self):
+        """Сценарий: назначить вырезом модуля его же модель детали."""
+        model = make_model()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Module.objects.create(name="Люк", model=model, cutter=model)
 
-        element.refresh_from_db()
-        self.assertIsNone(element.cutter)
+    def test_referenced_model_is_protected(self):
+        part, cutter, floor = make_model("Деталь"), make_model("Вырез"), make_model("Пол")
+        make_module(model=part, cutter=cutter)
+        make_product(group=self.group, model=floor)
+        for model in (part, cutter, floor):
+            with self.subTest(model.name), self.assertRaises(ProtectedError):
+                model.delete()
 
-    def test_tile_in_two_collections_is_one_record(self):
-        tile = make_resource(technical_group=self.group)
+    def test_model_has_no_group_collections_or_kind(self):
+        fields = {field.name for field in StlModel._meta.get_fields()}
+        self.assertFalse(fields & {"kind", "technical_group", "collections", "cell_shape", "cutter"})
+
+    def test_product_in_two_collections_is_one_record(self):
         first = Collection.objects.create(name="Катакомбы", technical_group=self.group)
         second = Collection.objects.create(name="Склеп", technical_group=self.group)
-        tile.collections.set([first, second])
+        product = make_product(group=self.group, collections=[first, second])
 
-        tile.collections.remove(first)
+        product.collections.remove(first)
 
-        self.assertEqual(Resource.objects.count(), 1)
-        self.assertEqual(list(second.tiles.all()), [tile])
+        self.assertEqual(Product.objects.count(), 1)
+        self.assertEqual(list(second.products.all()), [product])
 
-    def test_group_with_collection_or_tile_cannot_be_deleted(self):
+    def test_group_with_collection_or_product_cannot_be_deleted(self):
         collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
         with self.assertRaises(ProtectedError):
             self.group.delete()
         collection.delete()
-        make_resource(technical_group=self.group)
+        make_product(group=self.group)
         with self.assertRaises(ProtectedError):
             self.group.delete()
 
-    def test_deleting_collection_keeps_tiles(self):
+    def test_deleting_collection_keeps_products(self):
         collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
-        tile = make_resource(technical_group=self.group)
-        tile.collections.add(collection)
+        product = make_product(group=self.group, collections=[collection])
 
         collection.delete()
 
-        self.assertTrue(Resource.objects.filter(pk=tile.pk, collections__isnull=True).exists())
+        self.assertTrue(Product.objects.filter(pk=product.pk, collections__isnull=True).exists())

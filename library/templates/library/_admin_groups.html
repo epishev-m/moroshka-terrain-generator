@@ -20,7 +20,7 @@
     {% if mode == "delete" %}
       {% if related %}
       <div class="alert">
-        <p>Удалить нельзя. Сначала удалите или перенесите связанные коллекции и плитки.</p>
+        <p>Удалить нельзя. Сначала удалите или перенесите связанные коллекции и изделия.</p>
         <div class="toolbar"><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="cancel" %}Закрыть</a></div>
       </div>
       {% else %}
@@ -28,7 +28,7 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="delete">
         <input type="hidden" name="id" value="{{ record.id }}">
-        <p>Удалить группу «{{ record.name }}»? Связанных коллекций и плиток нет.</p>
+        <p>Удалить группу «{{ record.name }}»? Связанных коллекций и изделий нет.</p>
         <div class="toolbar"><button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button><a class="button with-icon" href="?mode=view&amp;id={{ record.id }}" autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
       </form>
       {% endif %}
@@ -39,13 +39,13 @@
         <dt>ID</dt><dd>{{ record.id }}</dd>
         {% if record.description %}<dt>Описание</dt><dd>{{ record.description }}</dd>{% endif %}
         <dt>Коллекций</dt><dd>{{ record.collection_count }}</dd>
-        <dt>Плиток</dt><dd>{{ record.tile_count }}</dd>
+        <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
       </dl>
       {% if mode == "view" %}<div class="toolbar"><a class="button with-icon" href="?mode=edit&amp;id={{ record.id }}">{% include "library/_icon.html" with icon="edit" %}Изменить</a></div>{% endif %}
     </div>
     <div class="panel">
       <h2>Связи</h2>
-      {% include "library/_admin_related.html" with empty="Связанных коллекций и плиток нет." %}
+      {% include "library/_admin_related.html" with empty="Связанных коллекций и изделий нет." %}
     </div>
     {% endif %}
   </div>
@@ -61,7 +61,7 @@
     <a class="module" href="?mode=view&amp;id={{ group.id }}">
       <svg viewBox="0 0 48 48"><path d="M6 8H42V20H6Z M6 28H42V40H6Z M14 14H14.1 M14 34H14.1"/></svg>
       <h2>{{ group.name }}</h2>
-      <ul class="stats"><li>Коллекций: {{ group.collection_count }}</li><li>Плиток: {{ group.tile_count }}</li></ul>
+      <ul class="stats"><li>Коллекций: {{ group.collection_count }}</li><li>Изделий: {{ group.product_count }}</li></ul>
       <span>Открыть →</span>
     </a>
     {% endfor %}

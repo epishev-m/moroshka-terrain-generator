@@ -2,9 +2,9 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
-from library.models import Collection, Resource, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, Tag, TagGroup, TechnicalGroup
 
-from .test_models import make_resource
+from .test_models import make_model, make_module, make_product
 
 
 class NavigationTests(TestCase):
@@ -30,13 +30,14 @@ class NavigationTests(TestCase):
 
     def test_section_tiles_show_counts(self):
         group = TechnicalGroup.objects.create(name="Стандарт")
-        make_resource(name="Плита", technical_group=group)
-        make_resource(name="Основа", kind=Resource.Kind.TEMPLATE)
-        make_resource(name="Люк", kind=Resource.Kind.ELEMENT)
-        make_resource(name="Вырез люка", kind=Resource.Kind.CUTTER)
+        make_product("Плита", group)
+        make_model("Основа")
+        make_module("Люк", cutter=make_model("Вырез люка"))
         home = self.client.get(reverse("library:home"))
-        for text in ("Готовых моделей: 1", "Шаблонов: 1", "Модулей: 1", "Вырезов: 1", "Групп: 1", "Коллекций: 0"):
+        for text in ("Изделий: 1", "Моделей: 4", "Модулей: 1", "Групп: 1", "Коллекций: 0"):
             self.assertContains(home, text)
+        for text in ("Шаблонов", "Вырезов", "Готовых моделей"):
+            self.assertNotContains(home, text)
         self.assertContains(home, 'class="nav"')
         self.assertContains(self.client.get(reverse("library:admin_home")), "Групп тегов: 0")
 
@@ -55,4 +56,3 @@ class NavigationTests(TestCase):
                 response = self.client.get(reverse(f"library:{name}"))
                 self.assertContains(response, text)
                 self.assertContains(response, "Настройки")
-

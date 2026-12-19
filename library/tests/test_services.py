@@ -1,10 +1,10 @@
 from django.test import TestCase
 
 from library import services
-from library.models import Collection, Resource, Tag, TagGroup, TechnicalGroup
+from library.models import Collection, Module, Product, StlModel, Tag, TagGroup, TechnicalGroup
 from library.services import LibraryError
 
-from .test_models import make_resource
+from .test_models import make_model, make_module, make_product
 
 
 class NameTests(TestCase):
@@ -27,29 +27,31 @@ class TechnicalGroupTests(TestCase):
         self.assertEqual((self.group.name, self.group.description), ("Компакт", "Малые плитки"))
         self.assertEqual(self.group.name_normalized, "компакт")
 
-    def test_delete_is_blocked_by_collection_or_tile(self):
-        """Сценарий: удалить группу со связанной коллекцией или ресурсом."""
+    def test_delete_is_blocked_by_collection_or_product(self):
+        """Сценарий: удалить группу со связанной коллекцией или изделием."""
         collection = services.create_collection("Катакомбы", self.group.pk)
         with self.assertRaises(LibraryError) as blocked:
             services.delete_technical_group(self.group.pk)
         self.assertEqual(blocked.exception.dependencies, ["Коллекция «Катакомбы»"])
 
         services.delete_collection(collection.pk)
-        tile = make_resource(name="Каменная кладка", technical_group=self.group)
+        tile = make_product("Каменная кладка", self.group)
         with self.assertRaises(LibraryError) as blocked:
             services.delete_technical_group(self.group.pk)
-        self.assertEqual(blocked.exception.dependencies, ["Плитка «Каменная кладка»"])
+        self.assertEqual(blocked.exception.dependencies, ["Изделие «Каменная кладка»"])
 
         self.assertTrue(TechnicalGroup.objects.filter(pk=self.group.pk).exists())
         tile.refresh_from_db()
         self.assertEqual(tile.technical_group, self.group)
 
-    def test_delete_without_links_keeps_common_resources(self):
-        """Сценарий: удалить группу без связей при наличии общих ресурсов."""
-        element = make_resource(name="Ревизионный люк", kind=Resource.Kind.ELEMENT)
+    def test_delete_without_links_keeps_models_and_modules(self):
+        """Сценарий: удалить группу без связей при наличии моделей и модулей."""
+        module = make_module("Ревизионный люк")
+        spare = make_model("Заготовка")
         services.delete_technical_group(self.group.pk)
         self.assertFalse(TechnicalGroup.objects.exists())
-        self.assertTrue(Resource.objects.filter(pk=element.pk).exists())
+        self.assertTrue(Module.objects.filter(pk=module.pk).exists())
+        self.assertEqual(set(StlModel.objects.all()), {module.model, spare})
 
 
 class CollectionTests(TestCase):
@@ -71,8 +73,7 @@ class CollectionTests(TestCase):
 
     def test_non_empty_collection_cannot_change_group(self):
         """Сценарий: перенести непустую коллекцию в другую группу."""
-        tile = make_resource(technical_group=self.standard)
-        tile.collections.add(self.collection)
+        tile = make_product(group=self.standard, collections=[self.collection])
 
         with self.assertRaises(LibraryError):
             services.update_collection(self.collection.pk, "Новое имя", self.compact.pk)
@@ -80,12 +81,11 @@ class CollectionTests(TestCase):
         self.collection.refresh_from_db()
         self.assertEqual(self.collection.technical_group, self.standard)
         self.assertEqual(self.collection.name, "Катакомбы")
-        self.assertEqual(list(self.collection.tiles.all()), [tile])
+        self.assertEqual(list(self.collection.products.all()), [tile])
 
     def test_emptied_collection_moves_and_tile_stays(self):
-        """Сценарий: исключить последнюю плитку и перенести коллекцию."""
-        tile = make_resource(technical_group=self.standard)
-        tile.collections.add(self.collection)
+        """Сценарий: исключить последнее изделие и перенести коллекцию."""
+        tile = make_product(group=self.standard, collections=[self.collection])
         tile.collections.remove(self.collection)
 
         services.update_collection(self.collection.pk, "Катакомбы", self.compact.pk)
@@ -96,18 +96,17 @@ class CollectionTests(TestCase):
         self.assertEqual(tile.technical_group, self.standard)
 
     def test_deleting_non_empty_collection_keeps_tiles_and_other_links(self):
-        """Сценарий: удалить коллекцию из двух плиток, одна входит ещё в одну."""
+        """Сценарий: удалить коллекцию из двух изделий, одно входит ещё в одну."""
         other = services.create_collection("Склеп", self.standard.pk)
-        first = make_resource(name="Первая", technical_group=self.standard)
-        second = make_resource(name="Вторая", technical_group=self.standard)
-        first.collections.set([self.collection, other])
-        second.collections.set([self.collection])
+        first = make_product("Первая", self.standard, collections=[self.collection, other])
+        second = make_product("Вторая", self.standard, collections=[self.collection])
 
         services.delete_collection(self.collection.pk)
 
         self.assertEqual(list(first.collections.all()), [other])
-        without_collection = Resource.objects.filter(collections__isnull=True)
+        without_collection = services.find_resources("products", without_collection=True)
         self.assertEqual(list(without_collection), [second])
+        self.assertEqual(Product.objects.count(), 2)
 
 
 class TagTests(TestCase):
@@ -116,11 +115,16 @@ class TagTests(TestCase):
         self.condition = services.create_tag_group("Состояние")
         self.metal = services.create_tag("Металл", self.material.pk)
         group = services.create_technical_group("Стандарт")
-        self.tile = make_resource(name="Бронеплита", technical_group=group)
-        self.element = make_resource(name="Ревизионный люк", kind=Resource.Kind.ELEMENT)
+        self.tile = make_product("Бронеплита", group)
+        self.element = make_module("Ревизионный люк")
+        self.model = make_model("Заготовка")
+        self.resources = (self.tile, self.element, self.model)
         self.other_tag = services.create_tag("Sci-Fi", services.create_tag_group("Сеттинг").pk)
-        for resource in (self.tile, self.element):
+        for resource in self.resources:
             resource.tags.set([self.metal, self.other_tag])
+
+    def tagged(self, tag):
+        return {*tag.products.all(), *tag.modules.all(), *tag.stl_models.all()}
 
     def test_duplicate_in_group_is_rejected(self):
         """Сценарий: повторно создать тег «Металл» в группе «Материал»."""
@@ -154,7 +158,7 @@ class TagTests(TestCase):
         moved = Tag.objects.get(name="Металл")
         self.assertEqual(moved.pk, self.metal.pk)
         self.assertEqual(moved.group, self.condition)
-        self.assertEqual(set(moved.resources.all()), {self.tile, self.element})
+        self.assertEqual(self.tagged(moved), set(self.resources))
 
     def test_move_to_group_with_same_name_is_blocked(self):
         """Сценарий: оба тега остаются в своих группах и сохраняют связи."""
@@ -169,18 +173,20 @@ class TagTests(TestCase):
         twin.refresh_from_db()
         self.assertEqual(self.metal.group, self.material)
         self.assertEqual(twin.group, self.condition)
-        self.assertEqual(set(self.metal.resources.all()), {self.tile, self.element})
-        self.assertEqual(list(twin.resources.all()), [self.element])
+        self.assertEqual(self.tagged(self.metal), set(self.resources))
+        self.assertEqual(self.tagged(twin), {self.element})
 
         services.update_tag(self.metal.pk, "Металл ржавый", self.condition.pk)
         self.assertEqual(self.condition.tags.count(), 2)
 
     def test_delete_removes_tag_from_resources_only(self):
-        """Сценарий: подтвердить удаление тега, назначенного плитке и модулю."""
+        """Сценарий: подтвердить удаление тега, назначенного изделию, модулю и модели."""
+        self.assertEqual(len(services.tag_usage(self.metal.pk)), 3)
+
         services.delete_tag(self.metal.pk)
 
         self.assertFalse(Tag.objects.filter(pk=self.metal.pk).exists())
-        for resource in (self.tile, self.element):
+        for resource in self.resources:
             self.assertEqual(list(resource.tags.all()), [self.other_tag])
 
     def test_group_is_deleted_only_when_empty(self):

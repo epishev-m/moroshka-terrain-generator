@@ -1,4 +1,3 @@
-import re
 from unittest import mock
 
 import numpy as np
@@ -6,504 +5,612 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from library import services
-from library.models import CatalogType, Resource
-from library.services import LibraryError
+from library.models import Module, Product, StlModel
+from library.services import LibraryError, ModelSource
 
-from .test_import import EMPTY_STL, PNG, MediaCase, box_stl, problem_stl
+from .test_import import EMPTY_STL, PNG, MediaCase, box_stl, file_source, problem_stl, stored
 
 NEW_PNG = services.PNG_SIGNATURE + b"preview after replacement"
+NEW_STL = box_stl(extents=(30, 20, 4))
 
 
-class ResourceCase(MediaCase):
+class CardCase(MediaCase):
     def setUp(self):
         super().setUp()
-        self.standard = services.create_technical_group("Стандарт")
+        self.standard = self.group
         self.compact = services.create_technical_group("Компакт")
         self.catacombs = services.create_collection("Катакомбы", self.standard.pk)
         self.crypt = services.create_collection("Склеп", self.standard.pk)
 
-    def make(self, stl_bytes=None, kind=Resource.Kind.TILE, **fields):
-        if kind == Resource.Kind.TILE:
-            fields.setdefault("technical_group_id", self.standard.pk)
-        defaults = dict(stl_name="floor.stl", preview_png=PNG, name="Плита")
-        check = services.check_stl(stl_bytes or box_stl())
-        return services.import_resource(check, kind=kind, **{**defaults, **fields})
+    def product(self, model=None, **fields):
+        source = ModelSource(model_id=model.pk) if model else file_source(box_stl(), "floor.stl")
+        return self.create_product(source, **fields)
 
-    def update(self, resource, **changes):
+    def update(self, product, **changes):
         """Правка формой карточки: неизменённые поля уходят с текущими значениями."""
         fields = dict(
-            name=resource.name,
-            description=resource.description,
-            tag_ids=[tag.pk for tag in resource.tags.all()],
-            technical_group_id=resource.technical_group_id,
-            collection_ids=[collection.pk for collection in resource.collections.all()],
+            name=product.name,
+            description=product.description,
+            tag_ids=[tag.pk for tag in product.tags.all()],
+            technical_group_id=product.technical_group_id,
+            collection_ids=[collection.pk for collection in product.collections.all()],
         )
-        return services.update_resource(resource.pk, **{**fields, **changes})
+        return services.update_product(product.pk, **{**fields, **changes})
 
-    def snapshot(self, resource):
-        row = Resource.objects.values().get(pk=resource.pk)
-        return row, self.stored_files()
+    def snapshot(self, model):
+        return StlModel.objects.values().get(pk=model.pk), self.stored_files()
+
+    def post(self, resource, action, **fields):
+        return self.client.post(resource.get_absolute_url(), {"action": action, **fields})
+
+    def card(self, resource, **query):
+        return self.client.get(resource.get_absolute_url(), query)
 
 
-class UpdateResourceTests(ResourceCase):
-    def test_properties_change_without_touching_the_file(self):
-        tile = self.make()
-        row, files = self.snapshot(tile)
+class UpdateProductTests(CardCase):
+    def test_properties_change_without_touching_the_model(self):
+        product = self.product()
+        before = self.snapshot(product.model)
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
 
         self.update(
-            tile, name="  Каменная кладка ", description=" Сырой камень ", tag_ids=[str(tag.pk)],
-            collection_ids=[self.catacombs.pk],
-        )
-
-        tile.refresh_from_db()
-        self.assertEqual((tile.name, tile.description), ("Каменная кладка", "Сырой камень"))
-        self.assertEqual(tile.name_normalized, "каменная кладка")
-        self.assertEqual(list(tile.tags.all()), [tag])
-        self.assertEqual(list(tile.collections.all()), [self.catacombs])
-        after, files_after = self.snapshot(tile)
-        for field in ("stl", "stl_sha256", "preview", "size_x_mm", "geometry_report"):
-            self.assertEqual(after[field], row[field])
-        self.assertEqual(files_after, files)
-
-    def test_group_change_is_blocked_while_tile_is_in_a_collection(self):
-        """Сценарий: исключить плитку из одной из двух коллекций и сменить группу."""
-        tile = self.make(collection_ids=[self.catacombs.pk, self.crypt.pk])
-        self.update(tile, collection_ids=[self.crypt.pk])
-
-        with self.assertRaises(LibraryError) as blocked:
-            self.update(tile, technical_group_id=self.compact.pk, collection_ids=[])
-
-        self.assertIn("исключите", blocked.exception.message)
-        tile.refresh_from_db()
-        self.assertEqual(tile.technical_group, self.standard)
-        self.assertEqual(list(tile.collections.all()), [self.crypt])
-
-    def test_tile_without_collections_moves_to_another_group(self):
-        """Сценарий: исключить плитку из последней коллекции и сменить группу."""
-        tile = self.make(collection_ids=[self.crypt.pk])
-        self.update(tile, collection_ids=[])
-        self.update(tile, technical_group_id=self.compact.pk)
-
-        found = services.find_resources(
-            technical_group_ids=[self.compact.pk], without_collection=True
-        )
-        self.assertEqual([r.pk for r in found], [tile.pk])
-        self.assertFalse(services.find_resources(technical_group_ids=[self.standard.pk], kind="tile"))
-
-    def test_leaving_one_of_two_collections_keeps_the_same_tile_in_the_other(self):
-        """Сценарий: добавить плитку в две коллекции своей группы, затем убрать из первой."""
-        tile = self.make()
-        self.update(tile, collection_ids=[self.catacombs.pk, self.crypt.pk])
-        self.assertEqual(services.find_resources(collection_ids=[self.catacombs.pk, self.crypt.pk]).count(), 1)
-
-        self.update(tile, collection_ids=[self.crypt.pk])
-
-        self.assertEqual([r.pk for r in services.find_resources(collection_ids=[self.crypt.pk])], [tile.pk])
-        self.assertFalse(services.find_resources(collection_ids=[self.catacombs.pk]))
-        self.assertEqual(Resource.objects.count(), 1)
-
-    def test_collection_of_another_group_cannot_be_assigned(self):
-        """Сценарий: назначить плитке коллекцию другой группы."""
-        foreign = services.create_collection("Орбита", self.compact.pk)
-        tile = self.make(collection_ids=[self.crypt.pk])
-
-        for group in (self.standard, self.compact):
-            with self.subTest(group.name), self.assertRaises(LibraryError):
-                self.update(tile, technical_group_id=group.pk, collection_ids=[foreign.pk])
-
-        tile.refresh_from_db()
-        self.assertEqual(tile.technical_group, self.standard)
-        self.assertEqual(list(tile.collections.all()), [self.crypt])
-
-    def test_template_is_a_kind_that_edits_do_not_change(self):
-        """Сценарий: шаблон и готовая модель — разные сущности."""
-        tile = self.make()
-        template = self.make(box_stl(extents=(20, 20, 5)), kind=Resource.Kind.TEMPLATE, name="Основа")
-
-        self.update(tile, name="Кладка")
-        self.update(template, name="Заготовка")
-
-        self.assertEqual(services.find_resources(catalog_type=CatalogType.TEMPLATES).get().pk, template.pk)
-        self.assertEqual(services.find_resources(catalog_type=CatalogType.MODELS).get().pk, tile.pk)
-
-    def test_element_gets_several_tags_of_one_group(self):
-        """Сценарий: назначить «Металл» и «Дерево» одному модулю."""
-        material = services.create_tag_group("Материал")
-        metal = services.create_tag("Металл", material.pk)
-        wood = services.create_tag("Дерево", material.pk)
-        hatch = self.make(kind=Resource.Kind.ELEMENT, name="Люк")
-
-        self.update(hatch, tag_ids=[metal.pk, wood.pk])
-
-        self.assertEqual(set(hatch.tags.all()), {metal, wood})
-        for chosen in ([metal.pk], [wood.pk], [metal.pk, wood.pk]):
-            with self.subTest(chosen):
-                self.assertEqual([r.pk for r in services.find_resources(tag_ids=chosen)], [hatch.pk])
-
-    def test_element_and_template_ignore_tile_fields(self):
-        for kind in (Resource.Kind.ELEMENT, Resource.Kind.TEMPLATE):
-            with self.subTest(kind):
-                resource = self.make(kind=kind, name="Люк", allow_duplicate=True)
-                self.update(
-                    resource, technical_group_id=self.standard.pk, collection_ids=[self.crypt.pk]
-                )
-                resource.refresh_from_db()
-                self.assertEqual(resource.kind, kind)
-                self.assertIsNone(resource.technical_group)
-                self.assertFalse(resource.collections.exists())
-
-    def test_invalid_input_changes_nothing(self):
-        tile = self.make(collection_ids=[self.crypt.pk])
-        row, _ = self.snapshot(tile)
-        for changes in ({"name": "  "}, {"tag_ids": [999]}, {"collection_ids": ["x"]}, {"technical_group_id": ""}):
-            with self.subTest(changes), self.assertRaises(LibraryError):
-                self.update(tile, description="Новое", **changes)
-        self.assertEqual(self.snapshot(tile)[0], row)
-        self.assertEqual(list(tile.collections.all()), [self.crypt])
-
-
-class ReplaceSTLTests(ResourceCase):
-    def replace(self, resource, stl_bytes, **fields):
-        defaults = dict(stl_name="new.stl", preview_png=NEW_PNG)
-        return services.replace_stl(resource.pk, services.check_stl(stl_bytes), **{**defaults, **fields})
-
-    def test_replacement_keeps_identity_and_refreshes_derived_data(self):
-        """Сценарий: заменить файл плитки, входящей в две коллекции."""
-        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        tile = self.make(
-            name="Кладка", description="Сырой камень", tag_ids=[tag.pk],
+            product,
+            name="  Каменная   кладка ",
+            description=" Сырой камень ",
+            tag_ids=[tag.pk],
             collection_ids=[self.catacombs.pk, self.crypt.pk],
         )
-        replacement = problem_stl("open_surface")
 
-        self.replace(tile, replacement)
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.description), ("Каменная кладка", "Сырой камень"))
+        self.assertEqual(product.name_normalized, "каменная кладка")
+        self.assertEqual(set(product.collections.all()), {self.catacombs, self.crypt})
+        self.assertEqual(list(product.tags.all()), [tag])
+        self.assertEqual(self.snapshot(product.model), before)
+        self.assertEqual(product.model.name, "Плита")
 
-        fresh = Resource.objects.get(pk=tile.pk)
-        self.assertEqual((fresh.name, fresh.description), ("Кладка", "Сырой камень"))
-        self.assertEqual(list(fresh.tags.all()), [tag])
-        self.assertEqual(set(fresh.collections.all()), {self.catacombs, self.crypt})
-        for collection in (self.catacombs, self.crypt):
-            found = services.find_resources(collection_ids=[collection.pk]).get()
-            self.assertEqual(found.stl_sha256, fresh.stl_sha256)
-        with fresh.stl.open("rb") as stored:
-            self.assertEqual(stored.read(), replacement)
-        with fresh.preview.open("rb") as stored:
-            self.assertEqual(stored.read(), NEW_PNG)
-        self.assertNotEqual(fresh.stl_sha256, tile.stl_sha256)
-        self.assertEqual(fresh.stl_original_name, "new.stl")
-        np.testing.assert_allclose((fresh.size_x_mm, fresh.size_y_mm, fresh.size_z_mm), (10, 10, 10), atol=1e-4)
-        self.assertEqual([w["code"] for w in fresh.geometry_report["warnings"]], ["open_surface"])
-        self.assertEqual(self.stored_files(), sorted([f"{fresh.stl_sha256}.stl", f"{fresh.stl_sha256}.png"]))
+    def test_group_change_is_blocked_while_product_is_in_a_collection(self):
+        """Сценарий: исключить изделие из одной из двух коллекций и сменить группу."""
+        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
+        self.update(product, collection_ids=[self.crypt.pk])
 
-    def test_unreadable_and_empty_files_leave_the_resource_untouched(self):
-        """Сценарий: заменить STL нечитаемым файлом или файлом без геометрии."""
-        tile = self.make()
-        before = self.snapshot(tile)
-        for data in (b"not an stl", EMPTY_STL):
-            with self.subTest(data[:10]), self.assertRaises(LibraryError):
-                self.replace(tile, data)
-        self.assertEqual(self.snapshot(tile), before)
+        for collection_ids in ([self.crypt.pk], []):
+            with self.subTest(collection_ids), self.assertRaises(LibraryError):
+                self.update(product, technical_group_id=self.compact.pk, collection_ids=collection_ids)
 
-    def test_missing_preview_or_failed_save_leaves_the_resource_untouched(self):
-        tile = self.make()
-        before = self.snapshot(tile)
+        product.refresh_from_db()
+        self.assertEqual(product.technical_group, self.standard)
+        self.assertEqual(list(product.collections.all()), [self.crypt])
+
+    def test_product_without_collections_moves_to_another_group(self):
+        """Сценарий: исключить изделие из последней коллекции и сменить группу."""
+        product = self.product(collection_ids=[self.crypt.pk])
+        self.update(product, collection_ids=[])
+
+        self.update(product, technical_group_id=self.compact.pk)
+
+        found = services.find_resources(
+            "products", technical_group_ids=[self.compact.pk], without_collection=True
+        )
+        self.assertEqual([p.pk for p in found], [product.pk])
+
+    def test_leaving_one_of_two_collections_keeps_the_same_product_in_the_other(self):
+        """Сценарий: добавить изделие в две коллекции своей группы, убрать из первой."""
+        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
+
+        self.update(product, collection_ids=[self.crypt.pk])
+
+        self.assertEqual([p.pk for p in self.crypt.products.all()], [product.pk])
+        self.assertFalse(self.catacombs.products.exists())
+        self.assertEqual(Product.objects.count(), 1)
+
+    def test_collection_of_another_group_cannot_be_assigned(self):
+        """Сценарий: назначить изделию коллекцию другой группы."""
+        foreign = services.create_collection("Станция", self.compact.pk)
+        product = self.product(collection_ids=[self.catacombs.pk])
 
         with self.assertRaises(LibraryError):
-            self.replace(tile, box_stl(extents=(20, 20, 5)), preview_png=b"")
-        with mock.patch.object(Resource, "save", side_effect=RuntimeError):
-            with self.assertRaises(RuntimeError):
-                self.replace(tile, box_stl(extents=(20, 20, 5)))
+            self.update(product, collection_ids=[self.catacombs.pk, foreign.pk])
 
-        self.assertEqual(self.snapshot(tile), before)
+        self.assertEqual(list(product.collections.all()), [self.catacombs])
 
-    def test_replacing_with_the_same_content_keeps_one_pair_of_files(self):
-        tile = self.make()
-        self.replace(tile, box_stl())
-        fresh = Resource.objects.get(pk=tile.pk)
-        self.assertEqual(fresh.stl_sha256, tile.stl_sha256)
-        self.assertEqual(len(self.stored_files()), 2)
-        with fresh.stl.open("rb") as stored:
-            self.assertEqual(stored.read(), box_stl())
+    def test_invalid_input_changes_nothing(self):
+        product = self.product(name="Плита")
+        for changes in ({"name": "  "}, {"tag_ids": [999]}, {"technical_group_id": ""}, {"collection_ids": ["x"]}):
+            with self.subTest(changes), self.assertRaises(LibraryError):
+                self.update(product, **changes)
+        product.refresh_from_db()
+        self.assertEqual(product.name, "Плита")
 
-    def test_twin_resource_keeps_its_own_file(self):
-        first = self.make(name="Первая")
-        twin = self.make(name="Вторая", allow_duplicate=True)
-
-        self.replace(first, box_stl(extents=(20, 20, 5)))
-
-        twin.refresh_from_db()
-        with twin.stl.open("rb") as stored:
-            self.assertEqual(stored.read(), box_stl())
-
-
-class DeleteResourceTests(ResourceCase):
-    def test_delete_removes_files_and_links_only_of_this_resource(self):
-        """Сценарий: подтвердить удаление ресурса."""
+    def test_model_properties_are_its_own(self):
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        tile = self.make(tag_ids=[tag.pk], collection_ids=[self.catacombs.pk, self.crypt.pk])
-        other = self.make(box_stl(extents=(20, 20, 5)), name="Другая", collection_ids=[self.crypt.pk])
-
-        services.delete_resource(tile.pk)
-
-        self.assertEqual(list(Resource.objects.all()), [other])
-        self.assertFalse(services.find_resources(collection_ids=[self.catacombs.pk]))
-        self.assertEqual(list(self.crypt.tiles.all()), [other])
-        self.assertEqual(tag.resources.count(), 0)
-        self.assertEqual(self.stored_files(), sorted([f"{other.stl_sha256}.stl", f"{other.stl_sha256}.png"]))
-
-    def test_missing_resource_raises_does_not_exist(self):
-        with self.assertRaises(Resource.DoesNotExist):
-            services.delete_resource(999)
+        product = self.product()
+        services.update_model(product.model_id, name="Пол, файл", description="STL", tag_ids=[tag.pk])
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.description, product.tags.count()), ("Плита", "", 0))
+        self.assertEqual(product.model.name, "Пол, файл")
 
 
-class ResourcePageTests(ResourceCase):
-    def url(self, resource, name="resource_detail"):
-        return reverse(f"library:{name}", args=[resource.pk])
-
-    def post_update(self, resource, **changes):
-        data = {
-            "action": "update",
-            "name": resource.name,
-            "description": resource.description,
-            "technical_group_id": resource.technical_group_id or "",
-            "tags": [tag.pk for tag in resource.tags.all()],
-            "collections": [collection.pk for collection in resource.collections.all()],
-            **changes,
-        }
-        return self.client.post(self.url(resource), data)
-
-    def test_card_is_a_window_over_the_list_of_its_type(self):
-        tile = self.make()
-        template = self.make(box_stl(extents=(20, 20, 5)), name="Заготовка", kind=Resource.Kind.TEMPLATE)
-        card = self.client.get(self.url(tile))
-        self.assertContains(card, 'id="resource-dialog"')
-        self.assertContains(card, 'id="resource-viewer"')
-        self.assertContains(card, f"{self.url(tile, 'resource_model')}?v={tile.stl_sha256[:12]}")
-        self.assertContains(card, "resource.js")
-        self.assertContains(card, "49,8 × 49,8 × 5 мм")
-        self.assertContains(card, "?mode=delete")
-        self.assertContains(card, self.url(tile, "resource_download"))
-        self.assertContains(card, 'id="resource-close" href="/library/?type=models"')
-        self.assertEqual(list(card.context["resources"]), [tile])
-        # Окно на странице одно: импорт открывается из списка без карточки.
-        self.assertNotContains(card, "import-dialog")
-        self.assertNotContains(card, "import.js")
-        self.assertContains(card, "Форма клетки")
-        template_card = self.client.get(self.url(template))
-        self.assertContains(template_card, 'href="/library/?type=templates"')
-        self.assertContains(template_card, "◇ Шаблон")
-        for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"'):
-            self.assertNotContains(template_card, text)
-
-    def test_model_address_returns_stored_bytes_inline(self):
-        tile = self.make()
-        response = self.client.get(self.url(tile, "resource_model"))
-        self.assertEqual(b"".join(response.streaming_content), box_stl())
-        self.assertNotIn("attachment", response.get("Content-Disposition", ""))
-
-    def test_edit_form_shows_current_values_and_no_size_inputs(self):
+class ProductModelTests(CardCase):
+    def test_model_is_changed_from_catalog_and_then_by_upload(self):
+        """Сценарий: в карточке изделия выбрать другую модель, затем загрузить новый файл."""
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        tile = self.make(name="Кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk])
+        product = self.product(collection_ids=[self.catacombs.pk], tag_ids=[tag.pk], name="Кладка")
+        first = product.model
+        other = self.import_model(NEW_STL, name="Другой пол")
 
-        form = self.client.get(self.url(tile))
+        services.set_product_model(product.pk, ModelSource(model_id=other.pk))
+        product.refresh_from_db()
+        self.assertEqual(product.model, other)
 
-        self.assertContains(form, 'value="Кладка"')
-        self.assertContains(form, f'<option value="{self.standard.pk}" selected>')
-        self.assertContains(form, f'name="collections" value="{self.crypt.pk}" checked')
-        self.assertNotContains(form, f'name="collections" value="{self.catacombs.pk}" checked')
-        self.assertContains(form, f'name="tags" value="{tag.pk}" checked')
-        self.assertNotContains(form, "is_template")
-        self.assertNotContains(form, "size_")
+        services.set_product_model(product.pk, file_source(box_stl(extents=(10, 10, 3)), "new.stl"))
+        product.refresh_from_db()
+        third = product.model
+        self.assertNotIn(third, (first, other))
+        self.assertEqual((third.name, third.stl_original_name, third.description), ("Кладка", "new.stl", ""))
 
-    def test_element_form_has_no_tile_fields(self):
-        hatch = self.make(kind=Resource.Kind.ELEMENT, name="Люк")
-        form = self.client.get(self.url(hatch))
-        self.assertNotContains(form, "technical_group_id")
-        self.assertNotContains(form, "is_template")
+        self.assertEqual(Product.objects.get().pk, product.pk)
+        self.assertEqual(product.technical_group, self.standard)
+        self.assertEqual(list(product.collections.all()), [self.catacombs])
+        self.assertEqual(list(product.tags.all()), [tag])
+        self.assertEqual(set(StlModel.objects.all()), {first, other, third})
+        self.assertEqual(len(self.stored_files()), 6)
 
-        self.post_update(hatch, name="Ревизионный люк")
-        hatch.refresh_from_db()
-        self.assertEqual(hatch.name, "Ревизионный люк")
-
-    def test_update_saves_and_returns_to_the_card(self):
-        tile = self.make()
-        response = self.post_update(
-            tile, name="Кладка", description="Сырой камень", collections=[self.crypt.pk]
+    def test_refused_change_keeps_the_model_and_leaves_no_files(self):
+        product = self.product()
+        model, files = product.model, self.stored_files()
+        refusals = (
+            None,
+            ModelSource(model_id=999),
+            file_source(NEW_STL, preview_png=b""),
+            file_source(box_stl()),  # копия файла текущей модели без решения о дубликате
         )
-        self.assertRedirects(response, self.url(tile))
-        card = self.client.get(self.url(tile))
-        self.assertContains(card, "Кладка")
-        self.assertContains(card, "Сырой камень")
-        self.assertContains(card, "Склеп")
+        for source in refusals:
+            with self.subTest(source), self.assertRaises(LibraryError):
+                services.set_product_model(product.pk, source)
+        product.refresh_from_db()
+        self.assertEqual(product.model, model)
+        self.assertEqual(self.stored_files(), files)
+        with self.assertRaises(Product.DoesNotExist):
+            services.set_product_model(999, ModelSource(model_id=model.pk))
 
-    def test_save_on_closing_goes_to_the_list_of_the_saved_type(self):
-        tile = self.make()
-        self.assertContains(self.client.get(self.url(tile)), 'id="unsaved-dialog"')
-        response = self.post_update(tile, name="Кладка", then="close")
-        self.assertRedirects(response, reverse("library:catalog") + "?type=models")
-        tile.refresh_from_db()
-        self.assertEqual(tile.name, "Кладка")
+
+class ReplaceSTLTests(CardCase):
+    def linked(self):
+        """Модель, на которую ссылаются изделие из двух коллекций и модуль."""
+        model = self.import_model(name="Общая")
+        product = self.product(model, collection_ids=[self.catacombs.pk, self.crypt.pk])
+        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        return model, product, module
+
+    def replace(self, model, stl_bytes=NEW_STL, **fields):
+        defaults = dict(stl_name="new.stl", preview_png=NEW_PNG)
+        return services.replace_stl(model.pk, services.check_stl(stl_bytes), **{**defaults, **fields})
+
+    def test_replacement_keeps_identity_links_and_refreshes_derived_data(self):
+        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и модуль."""
+        model, product, module = self.linked()
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        services.update_model(model.pk, name="Общая", description="Описание", tag_ids=[tag.pk])
+        old_files = self.stored_files()
+        self.assertEqual(
+            services.model_usage(model.pk).dependencies, ["Изделие «Плита»", "Модуль «Люк»"]
+        )
+
+        self.replace(model)
+
+        model.refresh_from_db()
+        product.refresh_from_db()
+        module.refresh_from_db()
+        self.assertEqual((product.model, module.model), (model, model))
+        self.assertEqual(stored(model), NEW_STL)
+        with model.preview.open("rb") as file:
+            self.assertEqual(file.read(), NEW_PNG)
+        np.testing.assert_allclose(model.size_mm, (30, 20, 4), atol=1e-4)
+        self.assertEqual(model.stl_original_name, "new.stl")
+        self.assertEqual((model.name, model.description), ("Общая", "Описание"))
+        self.assertEqual(list(model.tags.all()), [tag])
+        self.assertEqual(set(product.collections.all()), {self.catacombs, self.crypt})
+        self.assertEqual(len(self.stored_files()), 2)
+        self.assertFalse(set(self.stored_files()) & set(old_files))
+        self.assertEqual((StlModel.objects.count(), Product.objects.count(), Module.objects.count()), (1, 1, 1))
+
+    def test_unreadable_and_empty_files_leave_the_model_untouched(self):
+        """Сценарий: заменить STL нечитаемым файлом или файлом без геометрии."""
+        model, _, _ = self.linked()
+        before = self.snapshot(model)
+        for data in (b"not an stl", EMPTY_STL):
+            with self.subTest(data[:10]), self.assertRaises(LibraryError):
+                self.replace(model, data)
+        self.assertEqual(self.snapshot(model), before)
+
+    def test_missing_preview_or_failed_save_leaves_the_model_untouched(self):
+        model = self.import_model()
+        before = self.snapshot(model)
+        with self.assertRaises(LibraryError):
+            self.replace(model, preview_png=b"")
+        with mock.patch.object(StlModel, "save", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.replace(model)
+        with self.assertRaises(LibraryError):
+            self.replace(model, properties=dict(name=" "))
+        self.assertEqual(self.snapshot(model), before)
+
+    def test_twin_model_keeps_its_own_file(self):
+        first = self.import_model()
+        twin = self.import_model(name="Копия", allow_duplicate=True)
+        self.replace(first)
+        self.assertEqual(stored(StlModel.objects.get(pk=twin.pk)), box_stl())
+        self.assertEqual(len(self.stored_files()), 4)
+
+
+class DeleteTests(CardCase):
+    def test_referenced_model_cannot_be_deleted(self):
+        """Сценарий: удалить модель, на которую ссылаются изделие и модуль."""
+        model = self.import_model(name="Общая")
+        product = self.product(model)
+        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        before = self.snapshot(model)
+
+        with self.assertRaises(LibraryError) as blocked:
+            services.delete_model(model.pk)
+
+        self.assertEqual(blocked.exception.dependencies, ["Изделие «Плита»", "Модуль «Люк»"])
+        self.assertEqual(self.snapshot(model), before)
+        self.assertEqual(Product.objects.get().model, model)
+        self.assertEqual(Module.objects.get().model, model)
+        return model, product, module
+
+    def test_model_is_deleted_after_its_product_and_module(self):
+        """Сценарий: удалить изделие и модуль, затем ту же модель."""
+        model, product, module = self.test_referenced_model_cannot_be_deleted()
+        other = self.import_model(NEW_STL, name="Другая")
+
+        services.delete_product(product.pk)
+        services.delete_module(module.pk)
+        self.assertTrue(StlModel.objects.filter(pk=model.pk).exists())
+        self.assertFalse(services.model_usage(model.pk))
+        self.assertEqual(len(self.stored_files()), 4)
+
+        services.delete_model(model.pk)
+        self.assertEqual(list(StlModel.objects.all()), [other])
+        self.assertEqual(sorted(self.stored_files()), sorted([other.stl.name[4:], other.preview.name[9:]]))
+
+    def test_deleting_product_removes_only_its_links(self):
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk], tag_ids=[tag.pk])
+        model = product.model
+
+        services.delete_product(product.pk)
+
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(self.catacombs.products.exists())
+        self.assertFalse(tag.products.exists())
+        self.assertEqual(StlModel.objects.get(), model)
+        self.assertEqual(len(self.stored_files()), 2)
+
+    def test_missing_records_raise_does_not_exist(self):
+        for delete, entity in (
+            (services.delete_model, StlModel),
+            (services.delete_product, Product),
+            (services.delete_module, Module),
+        ):
+            with self.assertRaises(entity.DoesNotExist):
+                delete(999)
+
+
+class ProductCardTests(CardCase):
+    def test_card_is_a_window_over_the_list_of_its_type(self):
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        product = self.product(name="Каменная кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk])
+        model = product.model
+        card = self.card(product)
+
+        catalog = reverse("library:catalog")
+        self.assertContains(card, '<dialog id="resource-dialog"')
+        self.assertContains(card, '<h2 id="resource-title">Изделие</h2>')
+        self.assertContains(card, f'id="resource-close" href="{catalog}?type=products"')
+        self.assertContains(card, f'href="{catalog}?type=products" class="on"')
+        self.assertContains(card, "resource.js")
+        self.assertNotContains(card, "import.js")
+        self.assertNotContains(card, 'id="import-dialog"')
+        self.assertContains(card, 'value="Каменная кладка"')
+        self.assertContains(card, f'<option value="{self.standard.pk}" selected>')
+        self.assertContains(card, f'name="collections" value="{self.crypt.pk}" checked')
+        self.assertContains(card, f'name="tags" value="{tag.pk}" checked')
+        # Блок «Модель»: данные модели, ссылка на её карточку, смена выбором и загрузкой.
+        self.assertContains(card, f'<a class="link" href="{model.get_absolute_url()}">Каменная кладка</a> · ID {model.pk}')
+        self.assertContains(card, "floor.stl")
+        self.assertContains(card, "49,8 × 49,8 × 5 мм")
+        self.assertContains(card, f'data-model="{model.viewer_url}"')
+        self.assertContains(card, 'data-pick-open="model"')
+        self.assertContains(card, 'data-upload-slot="model"')
+        self.assertContains(card, 'id="picker-dialog"')
+        self.assertContains(card, 'id="link-dialog"')
+        for text in ("remove_cutter", 'data-pick-open="cutter"', "size_", 'id="resource-stl"'):
+            self.assertNotContains(card, text)
+
+    def test_update_saves_and_returns_to_the_card_or_to_the_list(self):
+        product = self.product()
+        fields = dict(name="Новое имя", technical_group_id=self.standard.pk, collections=[self.crypt.pk])
+        response = self.post(product, "update", description="Текст", **fields)
+        self.assertRedirects(response, product.get_absolute_url())
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.description), ("Новое имя", "Текст"))
+        self.assertEqual(list(product.collections.all()), [self.crypt])
+        self.assertEqual(product.model.name, "Плита")
+
+        closing = self.post(product, "update", then="close", **fields)
+        self.assertRedirects(closing, reverse("library:catalog") + "?type=products")
 
     def test_blocked_group_change_reopens_the_form_with_reason_and_entered_values(self):
-        """Сценарий: сменить группу плитки, пока она входит в коллекцию."""
-        tile = self.make(collection_ids=[self.crypt.pk])
+        product = self.product(collection_ids=[self.crypt.pk])
+        response = self.post(
+            product, "update", name="Черновик имени", technical_group_id=self.compact.pk,
+            collections=[self.crypt.pk],
+        )
+        self.assertContains(response, "нельзя сменить")
+        self.assertContains(response, 'value="Черновик имени"')
+        self.assertContains(response, f'<option value="{self.compact.pk}" selected>')
+        self.assertContains(response, 'id="resource-save-row">')
+        product.refresh_from_db()
+        self.assertEqual(product.technical_group, self.standard)
 
-        response = self.post_update(
-            tile, name="Новое имя", technical_group_id=self.compact.pk, collections=[]
+    def test_model_is_changed_from_catalog_and_by_upload(self):
+        """Сценарий: в карточке изделия выбрать другую модель из каталога, затем загрузить файл."""
+        product = self.product(collection_ids=[self.crypt.pk])
+        first = product.model
+        other = self.import_model(NEW_STL, name="Другой пол")
+
+        response = self.post(product, "set_link", slot="model", model_id=other.pk)
+        self.assertRedirects(response, product.get_absolute_url())
+        self.assertEqual(Product.objects.get().model, other)
+        self.assertContains(self.card(product), "30 × 20 × 4 мм")
+
+        new_stl = box_stl(extents=(10, 10, 3))
+        check = self.client.post(
+            reverse("library:link_check"),
+            {"slot": "model", "stl": SimpleUploadedFile("new.stl", new_stl)},
+        )
+        self.assertContains(check, "10 × 10 × 3 мм")
+        self.assertContains(check, "Прежняя модель останется в каталоге")
+        self.post(
+            product, "set_link", slot="model",
+            stl=SimpleUploadedFile("new.stl", new_stl), preview=SimpleUploadedFile("p.png", PNG),
+        )
+        product = Product.objects.get()
+        self.assertEqual(stored(product.model), new_stl)
+        self.assertEqual(list(product.collections.all()), [self.crypt])
+        self.assertEqual(set(StlModel.objects.all()), {first, other, product.model})
+
+    def test_upload_check_shows_rejections_warnings_and_duplicates(self):
+        product = self.product()
+        url = reverse("library:link_check")
+
+        def check(data, **fields):
+            return self.client.post(url, {"stl": SimpleUploadedFile("new.stl", data), **fields})
+
+        rejected = check(b"not an stl")
+        self.assertContains(rejected, "не удалось прочитать")
+        self.assertContains(rejected, "data-rejected")
+        self.assertContains(self.client.post(url, {}), "Выберите файл STL")
+        self.assertContains(check(problem_stl("open_surface")), "Поверхность не замкнута")
+        copy = check(box_stl(), slot="model")
+        self.assertContains(copy, "уже есть в библиотеке")
+        self.assertContains(copy, f'data-use-model="{product.model_id}" data-slot="model"')
+        self.assertContains(copy, 'name="allow_duplicate" value="1"')
+
+    def test_refused_model_change_shows_reason_and_keeps_the_model(self):
+        product = self.product()
+        model = product.model
+        for fields in ({}, {"model_id": 999}, {"stl": SimpleUploadedFile("bad.stl", b"not an stl")}):
+            response = self.post(product, "set_link", slot="model", **fields)
+            self.assertContains(response, "Ресурс не изменён.")
+        self.assertEqual(Product.objects.get().model, model)
+        self.assertEqual(StlModel.objects.count(), 1)
+
+    def test_delete_asks_first_and_cancel_keeps_the_product(self):
+        """Сценарий: отменить удаление изделия, затем повторить и подтвердить."""
+        product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
+        model = product.model
+
+        card = self.card(product)
+        self.assertContains(card, 'data-confirm="delete-dialog"')
+        self.assertContains(card, 'aria-labelledby="delete-title">')
+        self.assertContains(card, "останется в каталоге")
+        asking = self.card(product, mode="delete")
+        self.assertContains(asking, 'aria-labelledby="delete-title" data-open>')
+        # «Отмена» закрывает окно, запроса на сервер нет.
+        self.assertContains(asking, "data-close autofocus>")
+        self.assertTrue(Product.objects.filter(pk=product.pk).exists())
+        self.assertEqual(self.card(product).status_code, 200)
+
+        response = self.post(product, "delete")
+        self.assertRedirects(response, reverse("library:catalog") + "?type=products")
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(self.catacombs.products.exists() or self.crypt.products.exists())
+        self.assertEqual(self.card(product).status_code, 404)
+        self.assertEqual(StlModel.objects.get(), model)
+        self.assertNotContains(self.card(model), "Где используется")
+
+    def test_unknown_action_and_missing_product(self):
+        product = self.product()
+        for action in ("explode", "remove_cutter", "remove_model"):
+            self.assertEqual(self.post(product, action).status_code, 400)
+        missing = reverse("library:product_detail", args=[999])
+        self.assertEqual(self.client.get(missing).status_code, 404)
+        # Идентификаторы у типов свои: номер модели не открывает изделие.
+        spare = self.import_model(NEW_STL)
+        self.assertNotEqual(spare.pk, product.pk)
+        self.assertEqual(
+            self.client.get(reverse("library:product_detail", args=[spare.pk])).status_code, 404
         )
 
-        self.assertContains(response, "нельзя сменить")
-        self.assertContains(response, 'value="Новое имя"')
-        self.assertContains(response, f'<option value="{self.compact.pk}" selected>')
-        tile.refresh_from_db()
-        self.assertEqual((tile.name, tile.technical_group), ("Плита", self.standard))
-        self.assertEqual(list(tile.collections.all()), [self.crypt])
 
-    def test_delete_asks_first_and_cancel_keeps_the_resource(self):
-        """Сценарий: отменить удаление, затем повторить и подтвердить."""
-        tile = self.make(collection_ids=[self.catacombs.pk, self.crypt.pk])
-        files = self.stored_files()
+class ModelCardTests(CardCase):
+    def replace_check(self, model, data, name="new.stl"):
+        return self.client.post(
+            reverse("library:model_replace_check", args=[model.pk]),
+            {"stl": SimpleUploadedFile(name, data)},
+        )
 
-        confirm = self.client.get(self.url(tile), {"mode": "delete"})
-        self.assertContains(confirm, "Удалить «Плита» из библиотеки?")
-        self.assertContains(confirm, 'name="action" value="delete"')
-        # Отмена — это ссылка на карточку: запроса на удаление нет.
-        self.assertContains(self.client.get(self.url(tile)), "Плита")
-        self.assertTrue(Resource.objects.filter(pk=tile.pk).exists())
-        self.assertEqual(self.stored_files(), files)
+    def test_card_edits_properties_and_lists_usage(self):
+        tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
+        model = self.import_model(name="Пол", stl_name="floor.stl")
+        product = self.product(model, name="Кладка")
+        part_of = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        other = self.import_model(NEW_STL, name="Деталь")
+        cutter_of = services.create_module(
+            source=ModelSource(model_id=other.pk), cutter_source=ModelSource(model_id=model.pk), name="Рамка"
+        )
 
-        response = self.client.post(self.url(tile), {"action": "delete"})
-
-        self.assertRedirects(response, reverse("library:catalog") + "?type=models")
-        self.assertFalse(Resource.objects.exists())
-        self.assertEqual(self.stored_files(), [])
-        self.assertEqual(self.client.get(self.url(tile)).status_code, 404)
-        for collection in (self.catacombs, self.crypt):
-            page = self.client.get(reverse("library:catalog"), {"collection": collection.pk})
-            self.assertNotContains(page, "Плита")
-
-    def test_unknown_action_and_missing_resource(self):
-        tile = self.make()
-        self.assertEqual(self.client.post(self.url(tile), {"action": "explode"}).status_code, 400)
-        for name in ("resource_detail", "resource_model"):
-            self.assertEqual(self.client.get(reverse(f"library:{name}", args=[999])).status_code, 404)
-
-
-class ReplaceInCardTests(ResourceCase):
-    """Файл заменяют в окне карточки: проверка при выборе, замена при сохранении."""
-
-    def files(self, stl_bytes, preview=NEW_PNG, file_name="new.stl"):
-        data = {}
-        if stl_bytes is not None:
-            data["stl"] = SimpleUploadedFile(file_name, stl_bytes)
-        if preview:
-            data["preview"] = SimpleUploadedFile("preview.png", preview)
-        return data
-
-    def check(self, resource, stl_bytes):
-        url = reverse("library:resource_replace_check", args=[resource.pk])
-        return self.client.post(url, self.files(stl_bytes))
-
-    def save(self, resource, stl_bytes, **extra):
-        properties = {
-            "action": "update",
-            "name": resource.name,
-            "description": resource.description,
-            "technical_group_id": resource.technical_group_id or "",
-            "collections": [collection.pk for collection in resource.collections.all()],
-        }
-        files = self.files(stl_bytes, **{k: extra.pop(k) for k in ("preview", "file_name") if k in extra})
-        url = reverse("library:resource_detail", args=[resource.pk])
-        return self.client.post(url, {**properties, **extra, **files})
-
-    def card_html(self, resource):
-        """Карточка без токенов CSRF: они свои у каждого ответа."""
-        card = self.client.get(reverse("library:resource_detail", args=[resource.pk]))
-        return re.sub(r'name="csrfmiddlewaretoken" value="\w+"', "", card.content.decode())
-
-    def test_card_offers_file_choice_instead_of_a_separate_page(self):
-        tile = self.make()
-        card = self.client.get(reverse("library:resource_detail", args=[tile.pk]))
+        card = self.card(model)
+        self.assertContains(card, '<h2 id="resource-title">Модель</h2>')
         self.assertContains(card, 'id="resource-stl"')
-        self.assertContains(card, reverse("library:resource_replace_check", args=[tile.pk]))
-        self.assertContains(card, "floor.stl")
+        self.assertContains(card, reverse("library:model_download", args=[model.pk]))
+        self.assertContains(card, f'<dt>Изделия</dt>\n          <dd><a class="link" href="{product.get_absolute_url()}">Кладка</a></dd>')
+        self.assertContains(card, f'<dt>Модули, деталь</dt>\n          <dd><a class="link" href="{part_of.get_absolute_url()}">Люк</a></dd>')
+        self.assertContains(card, f'<dt>Модули, вырез</dt>\n          <dd><a class="link" href="{cutter_of.get_absolute_url()}">Рамка</a></dd>')
+        for text in ('id="picker-dialog"', 'id="link-dialog"', "technical_group_id"):
+            self.assertNotContains(card, text)
 
-    def test_check_shows_new_size_and_warnings_without_changing_the_resource(self):
-        tile = self.make()
-        before = self.snapshot(tile)
+        response = self.post(model, "update", name="Пол, файл", description="STL", tags=[tag.pk])
+        self.assertRedirects(response, model.get_absolute_url())
+        model.refresh_from_db()
+        self.assertEqual((model.name, model.description), ("Пол, файл", "STL"))
+        self.assertEqual(list(model.tags.all()), [tag])
+        self.assertEqual(Product.objects.get().name, "Кладка")
+        closing = self.post(model, "update", name="Пол", then="close")
+        self.assertRedirects(closing, reverse("library:catalog") + "?type=models")
+        self.assertContains(self.post(model, "update", name=" "), "Укажите название")
 
-        response = self.check(tile, problem_stl("open_surface"))
+    def test_replacement_names_dependents_before_saving_and_refreshes_their_cards(self):
+        """Сценарий: заменить STL модели, на которую ссылаются изделие из двух коллекций и модуль."""
+        model = self.import_model(name="Общая")
+        product = self.product(model, name="Кладка", collection_ids=[self.catacombs.pk, self.crypt.pk])
+        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        old_viewer_url = model.viewer_url
 
-        self.assertContains(response, "new.stl")
-        self.assertContains(response, "10 × 10 × 10 мм")
-        self.assertContains(response, "Поверхность не замкнута")
-        self.assertContains(response, "data-keep-file")
-        self.assertEqual(self.snapshot(tile), before)
+        check = self.replace_check(model, NEW_STL)
+        self.assertContains(check, "30 × 20 × 4 мм")
+        self.assertContains(check, "Изделие «Кладка»")
+        self.assertContains(check, "Модуль «Люк»")
+        self.assertContains(check, 'id="resource-file-facts" hx-swap-oob="innerHTML"')
+        self.assertEqual(stored(StlModel.objects.get()), box_stl())
 
-    def test_check_tells_about_same_content_and_other_resources(self):
-        tile = self.make(name="Первая")
-        other = self.make(box_stl(extents=(20, 20, 5)), name="Вторая")
+        response = self.post(
+            model, "update", name="Общая",
+            stl=SimpleUploadedFile("new.stl", NEW_STL), preview=SimpleUploadedFile("p.png", NEW_PNG),
+        )
+        self.assertRedirects(response, model.get_absolute_url())
+        model.refresh_from_db()
+        self.assertEqual(stored(model), NEW_STL)
+        self.assertNotEqual(model.viewer_url, old_viewer_url)
+        for resource in (Product.objects.get(pk=product.pk), Module.objects.get(pk=module.pk)):
+            card = self.card(resource)
+            self.assertContains(card, "30 × 20 × 4 мм")
+            self.assertContains(card, model.viewer_url)
+            self.assertContains(card, model.preview_url)
+        self.assertEqual(set(Product.objects.get().collections.all()), {self.catacombs, self.crypt})
+        preview = self.client.get(reverse("library:model_preview", args=[model.pk]))
+        self.assertEqual(b"".join(preview.streaming_content), NEW_PNG)
 
-        same = self.check(tile, box_stl())
-        self.assertContains(same, "совпадает с текущим")
-        self.assertNotContains(same, "у других ресурсов")
-
-        taken = self.check(tile, box_stl(extents=(20, 20, 5)))
-        self.assertContains(taken, "у других ресурсов")
-        self.assertContains(taken, reverse("library:resource_detail", args=[other.pk]))
+    def test_check_tells_about_same_content_and_other_models(self):
+        model = self.import_model()
+        twin = self.import_model(name="Близнец", allow_duplicate=True)
+        check = self.replace_check(model, box_stl())
+        self.assertContains(check, "совпадает с текущим STL")
+        self.assertContains(check, f'href="{twin.get_absolute_url()}"')
+        self.assertNotContains(check, f'href="{model.get_absolute_url()}"')
+        self.assertContains(self.replace_check(model, problem_stl("open_surface")), "Поверхность не замкнута")
 
     def test_rejected_files_show_reason_and_keep_everything(self):
         """Сценарий: заменить STL нечитаемым файлом или файлом без геометрии."""
-        tile = self.make(problem_stl("normals"))
-        before = self.snapshot(tile)
-        card_before = self.card_html(tile)
-
+        model = self.import_model()
+        before = self.snapshot(model)
         for data, reason in ((b"not an stl", "не удалось прочитать"), (EMPTY_STL, "нет геометрии")):
-            with self.subTest(reason=reason):
-                checked = self.check(tile, data)
-                self.assertContains(checked, reason)
-                self.assertContains(checked, "Ресурс не изменён")
-                self.assertContains(checked, "floor.stl")
-                saved = self.save(tile, data, name="Другое имя")
+            with self.subTest(reason):
+                check = self.replace_check(model, data)
+                self.assertContains(check, reason)
+                self.assertContains(check, "data-rejected")
+                self.assertContains(check, "model.stl")
+                saved = self.post(
+                    model, "update", name="Модель",
+                    stl=SimpleUploadedFile("bad.stl", data), preview=SimpleUploadedFile("p.png", NEW_PNG),
+                )
                 self.assertContains(saved, reason)
-        self.assertContains(self.check(tile, None), "Выберите файл STL")
+        self.assertEqual(self.snapshot(model), before)
+        card = self.card(model)
+        self.assertContains(card, "49,8 × 49,8 × 5 мм")
+        self.assertContains(card, model.preview_url)
+        missing = self.client.post(reverse("library:model_replace_check", args=[model.pk]))
+        self.assertContains(missing, "Выберите файл STL")
 
-        self.assertEqual(self.snapshot(tile), before)
-        self.assertEqual(self.card_html(tile), card_before)
-        preview = self.client.get(reverse("library:resource_preview", args=[tile.pk]))
-        self.assertEqual(b"".join(preview.streaming_content), PNG)
+    def test_save_without_preview_or_with_bad_properties_keeps_the_old_file(self):
+        model = self.import_model()
+        before = self.snapshot(model)
+        refused = self.post(model, "update", name="Модель", stl=SimpleUploadedFile("new.stl", NEW_STL))
+        self.assertContains(refused, "Превью не получено")
+        refused = self.post(
+            model, "update", name=" ",
+            stl=SimpleUploadedFile("new.stl", NEW_STL), preview=SimpleUploadedFile("p.png", NEW_PNG),
+        )
+        self.assertContains(refused, "Укажите название")
+        self.assertEqual(self.snapshot(model), before)
 
-    def test_save_without_preview_is_refused(self):
-        tile = self.make()
-        before = self.snapshot(tile)
-        response = self.save(tile, box_stl(extents=(20, 20, 5)), preview=None, name="Другое имя")
-        self.assertContains(response, "Превью не получено")
-        self.assertEqual(self.snapshot(tile), before)
+    def test_referenced_model_shows_dependencies_instead_of_delete(self):
+        """Сценарий: удалить модель, на которую ссылаются изделие и модуль."""
+        model = self.import_model(name="Общая")
+        self.product(model, name="Кладка")
+        services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        before = self.snapshot(model)
 
-    def test_blocked_property_change_keeps_the_old_file(self):
-        tile = self.make(collection_ids=[self.crypt.pk])
-        before = self.snapshot(tile)
-        response = self.save(tile, box_stl(extents=(20, 20, 5)), technical_group_id=self.compact.pk, collections=[])
-        self.assertContains(response, "нельзя сменить")
-        self.assertEqual(self.snapshot(tile), before)
+        for response in (self.card(model, mode="delete"), self.post(model, "delete")):
+            self.assertContains(response, 'aria-labelledby="delete-title" data-open>')
+            self.assertContains(response, "<li>Изделие «Кладка»</li>")
+            self.assertContains(response, "<li>Модуль «Люк»</li>")
+            self.assertNotContains(response, 'name="action" value="delete"')
+        self.assertEqual(self.snapshot(model), before)
+        self.assertEqual((Product.objects.get().model, Module.objects.get().model), (model, model))
 
-    def test_save_replaces_the_file_and_properties_together(self):
-        tile = self.make(collection_ids=[self.catacombs.pk, self.crypt.pk])
-        replacement = problem_stl("open_surface")
+    def test_free_model_is_deleted_with_its_files_after_confirmation(self):
+        """Сценарий: удалить изделие и модуль, затем удалить ту же модель."""
+        model = self.import_model(name="Общая")
+        product = self.product(model)
+        module = services.create_module(source=ModelSource(model_id=model.pk), name="Люк")
+        self.post(product, "delete")
+        self.post(module, "delete")
 
-        response = self.save(tile, replacement, file_name="Новая плита.stl", name="Новая плита")
-
-        card_url = reverse("library:resource_detail", args=[tile.pk])
-        self.assertRedirects(response, card_url)
-        card = self.client.get(card_url)
-        self.assertContains(card, 'value="Новая плита"')
-        self.assertContains(card, "10 × 10 × 10 мм")
-        self.assertContains(card, "Поверхность не замкнута")
-        self.assertContains(card, "Новая плита.stl")
-        self.assertEqual(set(Resource.objects.get(pk=tile.pk).collections.all()), {self.catacombs, self.crypt})
-        model = self.client.get(reverse("library:resource_model", args=[tile.pk]))
-        self.assertEqual(b"".join(model.streaming_content), replacement)
-        preview = self.client.get(reverse("library:resource_preview", args=[tile.pk]))
-        self.assertEqual(b"".join(preview.streaming_content), NEW_PNG)
+        card = self.card(model)
+        self.assertNotContains(card, "Где используется")
+        self.assertContains(card, 'name="action" value="delete"')
         self.assertEqual(len(self.stored_files()), 2)
+
+        response = self.post(model, "delete")
+        self.assertRedirects(response, reverse("library:catalog") + "?type=models")
+        self.assertFalse(StlModel.objects.exists())
+        self.assertEqual(self.stored_files(), [])
+        self.assertEqual(self.card(model).status_code, 404)
+
+    def test_card_without_preview_asks_browser_for_one(self):
+        model = self.import_model()
+        model.preview.delete(save=True)
+        product = self.product(model)
+        preview_url = reverse("library:model_preview", args=[model.pk])
+        for resource in (model, product):
+            self.assertContains(self.card(resource), f'data-preview-url="{preview_url}"')
+        self.assertEqual(self.client.get(preview_url).status_code, 404)
+        self.assertEqual(self.client.post(preview_url, {}).status_code, 400)
+
+        sent = self.client.post(preview_url, {"preview": SimpleUploadedFile("p.png", NEW_PNG)})
+        self.assertEqual(sent.status_code, 204)
+        self.client.post(preview_url, {"preview": SimpleUploadedFile("p.png", PNG)})
+        self.assertEqual(b"".join(self.client.get(preview_url).streaming_content), NEW_PNG)
+        self.assertNotContains(self.card(model), "data-preview-url")
+
+    def test_unknown_action_and_missing_model(self):
+        model = self.import_model()
+        for action in ("explode", "set_link", "remove_cutter"):
+            self.assertEqual(self.post(model, action).status_code, 400)
+        for name in ("model_detail", "model_file", "model_preview", "model_download"):
+            self.assertEqual(self.client.get(reverse(f"library:{name}", args=[999])).status_code, 404)

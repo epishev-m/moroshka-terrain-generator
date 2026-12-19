@@ -1,24 +1,25 @@
-{% load library_format %}
-{# Карточка ресурса устроена как окно импорта: данные файла, просмотр, свойства. Окно открывает resource.js. #}
+{# Карточка ресурса устроена как окно импорта: данные, просмотр, свойства. Окно открывает resource.js. #}
 <dialog id="resource-dialog" class="window" aria-labelledby="resource-title">
   <div class="row">
-    <h2 id="resource-title">{{ resource.get_kind_display }}</h2>
+    <h2 id="resource-title">{{ resource.kind_label }}</h2>
     <a class="button icon-button" id="resource-close" href="{{ reset_url }}" title="Закрыть" aria-label="Закрыть" autofocus>{% include "library/_icon.html" with icon="cancel" %}</a>
   </div>
-  {# Удаление и связь с вырезом отправляет отдельная форма: в форме свойств кнопка одна, и Enter в поле сохраняет. #}
-  <form id="resource-actions" method="post" action="{% url 'library:resource_detail' resource.pk %}" hidden>{% csrf_token %}</form>
-  <form id="resource-form" class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{% url 'library:resource_detail' resource.pk %}">
+  {# Отвязку выреза отправляет отдельная форма: в форме свойств кнопка одна, и Enter в поле сохраняет. #}
+  <form id="resource-actions" method="post" action="{{ resource.get_absolute_url }}" hidden>{% csrf_token %}</form>
+  <form id="resource-form" class="side detail edit" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="{{ resource.get_absolute_url }}">
     {% csrf_token %}
     <input type="hidden" name="action" value="update">
     <div class="panel">
       {% if error %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
+      {% if link_error %}<p class="alert" role="alert">{{ link_error.message }} Ресурс не изменён.</p>{% endif %}
+      {% if chosen_type == "models" %}
       <div class="file">
-        <h3 class="caption">{% if resource.is_template %}Файл шаблона{% elif resource.is_module %}Файл модуля{% elif resource.is_cutter %}Файл выреза{% else %}Файл модели{% endif %}</h3>
+        <h3 class="caption">Файл модели</h3>
       </div>
       <div>
         {# Новый файл выбирают как при импорте: сервер проверяет его сразу, заменяет — при сохранении. #}
         <input type="file" class="visually-hidden" aria-label="Новый файл" name="stl" id="resource-stl" accept=".stl"
-               hx-post="{% url 'library:resource_replace_check' resource.pk %}" hx-trigger="change" hx-target="#resource-file" hx-indicator="#resource-checking">
+               hx-post="{% url 'library:model_replace_check' resource.pk %}" hx-trigger="change" hx-target="#resource-file" hx-indicator="#resource-checking">
         <input type="file" name="preview" id="resource-preview" hidden>
         <div id="resource-file">{% include "library/_resource_file.html" %}</div>
         <dl class="facts aligned joined">
@@ -26,124 +27,70 @@
           <dd><input type="text" name="name" id="resource-name" required maxlength="200" value="{{ name }}"></dd>
           <dt><label for="resource-description">Описание</label></dt>
           <dd><textarea name="description" id="resource-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
-          {% if resource.is_tile %}
+        </dl>
+        <div id="resource-file-facts">{% include "library/_resource_file_facts.html" %}</div>
+        <p class="muted htmx-indicator" id="resource-checking" role="status">Проверяем файл…</p>
+        <div class="actions">
+          <a class="button with-icon" href="{% url 'library:model_download' resource.pk %}">{% include "library/_icon.html" with icon="download" %}Скачать</a>
+          <a class="button danger with-icon" href="?mode=delete" data-confirm="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
+        </div>
+      </div>
+      {% if usage %}
+      <div class="file divided" id="usage">
+        <h3 class="caption">Где используется</h3>
+      </div>
+      <div>
+        <dl class="facts aligned">
+          {% if usage.products %}<dt>Изделия</dt>
+          <dd>{% for product in usage.products %}<a class="link" href="{{ product.get_absolute_url }}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+          {% if usage.part_modules %}<dt>Модули, деталь</dt>
+          <dd>{% for module in usage.part_modules %}<a class="link" href="{{ module.get_absolute_url }}">{{ module.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+          {% if usage.cutter_modules %}<dt>Модули, вырез</dt>
+          <dd>{% for module in usage.cutter_modules %}<a class="link" href="{{ module.get_absolute_url }}">{{ module.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+        </dl>
+      </div>
+      {% endif %}
+      {% else %}
+      <div class="file">
+        <h3 class="caption">{{ resource.kind_label }}</h3>
+      </div>
+      <div>
+        <dl class="facts aligned joined">
+          <dt><label for="resource-name">Название</label></dt>
+          <dd><input type="text" name="name" id="resource-name" required maxlength="200" value="{{ name }}"></dd>
+          <dt><label for="resource-description">Описание</label></dt>
+          <dd><textarea name="description" id="resource-description" class="autosize" rows="1">{{ values.description }}</textarea></dd>
+          {% if chosen_type == "products" %}
           <dt>Размер</dt>
           <dd>1×1</dd>
           <dt>Форма клетки</dt>
           <dd>{{ resource.get_cell_shape_display }}</dd>
           {% endif %}
         </dl>
-        <div id="resource-file-facts">{% include "library/_resource_file_facts.html" %}</div>
-        <p class="muted htmx-indicator" id="resource-checking" role="status">Проверяем файл…</p>
         <div class="actions">
-          <a class="button with-icon" href="{% url 'library:resource_download' resource.pk %}">{% include "library/_icon.html" with icon="download" %}Скачать</a>
           <a class="button danger with-icon" href="?mode=delete" data-confirm="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
         </div>
       </div>
-      {% if resource.is_module %}
-      {% with cutter=resource.cutter %}
-      <div class="file divided" id="cutter">
-        <h3 class="caption">Файл выреза <span class="hint" tabindex="0" role="note" aria-label="Объём, который вычитают из плитки перед установкой модуля. Координаты те же, что у модуля." data-tip="Объём, который вычитают из плитки перед установкой модуля. Координаты те же, что у модуля."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
-      </div>
-      <div>
-        {% if cutter_error %}<p class="alert" role="alert">{{ cutter_error.message }} Ресурс не изменён.</p>{% endif %}
-        {% if cutter %}
-        <dl class="facts aligned">
-          <dt>Файл</dt>
-          <dd class="file-row">{{ cutter.stl_original_name }}
-            {% if not mode %}<a class="button with-icon small" href="?mode=set_cutter#cutter" title="Выбрать другой файл" aria-label="Выбрать другой файл"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></a>{% endif %}
-          </dd>
-          <dt><label for="resource-cutter-title">Название</label></dt>
-          <dd><input type="text" name="cutter_title" id="resource-cutter-title" required maxlength="200" value="{{ values.cutter_title }}"></dd>
-          <dt><label for="resource-cutter-description">Описание</label></dt>
-          <dd><textarea name="cutter_description" id="resource-cutter-description" class="autosize" rows="1">{{ values.cutter_description }}</textarea></dd>
-          <dt>Габариты</dt>
-          <dd>{{ cutter.size_x_mm|mm }} × {{ cutter.size_y_mm|mm }} × {{ cutter.size_z_mm|mm }} мм</dd>
-          {% if cutter.geometry_report.triangle_count %}<dt>Треугольников</dt>
-          <dd>{{ cutter.geometry_report.triangle_count }}</dd>{% endif %}
-          {% if cutter.geometry_passed %}<dt>Валидация геометрии</dt>
-          <dd><ul class="checks">{% for check in cutter.geometry_passed %}<li><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.5 3.5L17 9"/></svg>{{ check }}</li>{% endfor %}</ul></dd>{% endif %}
-        </dl>
-        {% if cutter.geometry_warnings %}<ul class="warnings">{% for warning in cutter.geometry_warnings %}<li>Вырез: {{ warning }}</li>{% endfor %}</ul>{% endif %}
-        {% else %}
-        <p class="muted">Выреза нет.</p>
-        {% endif %}
-        {% if mode == "set_cutter" %}
-        {% if cutters %}
-        <label>Вырез из каталога
-          <select name="cutter_id" form="resource-actions" required>
-            <option value="">Выберите вырез…</option>
-            {% for option in cutters %}<option value="{{ option.pk }}"{% if option.pk == cutter.pk %} selected{% endif %}>{{ option.name }} · ID {{ option.pk }}</option>{% endfor %}
-          </select>
-        </label>
-        {% if cutter %}<p class="muted">Прежний вырез останется в каталоге.</p>{% endif %}
-        {% else %}
-        <p class="muted">Вырезов в каталоге пока нет. <a class="link" href="{% url 'library:catalog' %}?type=cutters#import">Импортируйте вырез</a> и вернитесь к модулю.</p>
-        {% endif %}
-        <div class="actions">{% if cutters %}<button form="resource-actions" name="action" value="set_cutter" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Привязать</button>{% endif %}<a class="button with-icon" href="{% url 'library:resource_detail' resource.pk %}">{% include "library/_icon.html" with icon="cancel" %}Отмена</a></div>
-        {% elif not mode %}
-        <div class="actions">
-          {% if cutter %}
-          <a class="button with-icon" href="{% url 'library:resource_detail' cutter.pk %}" title="Открыть карточку выреза">{% include "library/_icon.html" with icon="view" %}Открыть</a>
-          <button form="resource-actions" name="action" value="remove_cutter" class="with-icon" title="Вырез останется в каталоге">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
-          <a class="button with-icon" href="{% url 'library:resource_download' cutter.pk %}">{% include "library/_icon.html" with icon="download" %}Скачать</a>
-          <a class="button danger with-icon" href="?mode=delete_cutter#cutter" data-confirm="delete-cutter-dialog" title="Отвязать вырез от модуля и удалить его из библиотеки">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
-          {% else %}
-          <a class="button with-icon" href="?mode=set_cutter#cutter">{% include "library/_icon.html" %}Привязать вырез</a>
-          {% endif %}
-        </div>
-        {% endif %}
-      </div>
-      {% endwith %}
-      {% endif %}
-      {% if resource.is_cutter %}
-      <div class="file divided">
-        <h3 class="caption">Привязанные модули <span class="hint" tabindex="0" role="note" aria-label="Модули, перед установкой которых из плитки вычитают этот вырез. Привязать вырез можно в карточке модуля." data-tip="Модули, перед установкой которых из плитки вычитают этот вырез. Привязать вырез можно в карточке модуля."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/></svg></span></h3>
-      </div>
-      <div>
-        {% if cutter_error %}<p class="alert" role="alert">{{ cutter_error.message }} Ресурс не изменён.</p>{% endif %}
-        {% if resource.modules.all %}
-        {# Кнопка модуля передаёт его номер, действие у всех модулей одно. #}
-        <input type="hidden" form="resource-actions" name="action" value="detach_module">
-        <div class="linked-modules">
-          {% for module in resource.modules.all %}
-          <div class="linked-module">
-            <dl class="facts aligned">
-              <dt>Название</dt>
-              <dd>{{ module.name }}</dd>
-              {% if module.description %}<dt>Описание</dt>
-              <dd>{{ module.description }}</dd>{% endif %}
-            </dl>
-            <div class="actions">
-              <a class="button with-icon" href="{% url 'library:resource_detail' module.pk %}" title="Открыть карточку модуля">{% include "library/_icon.html" with icon="view" %}Открыть</a>
-              <button form="resource-actions" name="module_id" value="{{ module.pk }}" class="with-icon" title="Модуль останется в каталоге без выреза">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
-            </div>
-          </div>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p class="muted">Вырез не привязан ни к одному модулю. Привязать его можно в карточке модуля.</p>
-        {% endif %}
-      </div>
+      {% include "library/_model_block.html" with facts=model_facts slot="model" title="Модель" %}
+      {% if chosen_type == "modules" %}{% include "library/_model_block.html" with facts=cutter_facts slot="cutter" title="Вырез" %}{% endif %}
       {% endif %}
     </div>
     <div class="panel stage">
-      {# Модуль и вырез показываются на вкладках одного окна просмотра, как при импорте. #}
-      {% if resource.cutter %}
+      {# Деталь и вырез показываются на вкладках одного окна просмотра, как при импорте. #}
+      {% if cutter_facts %}
       <nav class="tabs" id="viewer-tabs" aria-label="Модель в окне просмотра">
-        <button type="button" data-model="{% url 'library:resource_model' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" class="on">Модуль</button>
-        <button type="button" data-model="{% url 'library:resource_model' resource.cutter.pk %}?v={{ resource.cutter.stl_sha256|slice:':12' }}">Вырез</button>
+        <button type="button" data-model="{{ shown.viewer_url }}" class="on">Модель</button>
+        <button type="button" data-model="{{ cutter_facts.model.viewer_url }}">Вырез</button>
       </nav>
       {% endif %}
-      <div class="viewer" id="resource-viewer" data-model="{% url 'library:resource_model' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}"{% if not resource.preview %} data-preview-url="{% url 'library:resource_preview' resource.pk %}" data-csrf="{{ csrf_token }}"{% endif %}>
-        {% if resource.preview %}<img src="{% url 'library:resource_preview' resource.pk %}?v={{ resource.stl_sha256|slice:':12' }}" alt="Превью «{{ resource.name }}»">{% endif %}
-        {% if resource.is_template %}<span class="badge">◇ Шаблон</span>{% endif %}
+      <div class="viewer" id="resource-viewer" data-model="{{ shown.viewer_url }}"{% if not shown.preview %} data-preview-url="{% url 'library:model_preview' shown.pk %}" data-csrf="{{ csrf_token }}"{% endif %}>
+        {% if shown.preview %}<img src="{{ shown.preview_url }}" alt="Превью «{{ shown.name }}»">{% endif %}
       </div>
       <p class="muted viewer-status" hidden></p>
     </div>
     <div class="panel divided">
       {% include "library/_resource_fields.html" %}
-      {% if resource.is_tile and resource.collections.all %}<p class="muted">Сменить группу можно только у плитки без коллекций. Сначала снимите отметки коллекций и сохраните.</p>{% endif %}
+      {% if chosen_type == "products" and resource.collections.all %}<p class="muted">Сменить группу можно только у изделия без коллекций. Сначала снимите отметки коллекций и сохраните.</p>{% endif %}
       {# Кнопка появляется вместе с первой правкой. После отказа сервера правка уже есть. #}
       <div class="actions" id="resource-save-row"{% if not error %} hidden{% endif %}>
         <button id="resource-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}Сохранить</button>
@@ -151,30 +98,43 @@
     </div>
   </form>
 </dialog>
-{# Подтверждения удаления — окна поверх карточки. Их открывает resource.js: по кнопке или сразу, если окно помечено data-open. #}
+{# Подтверждение удаления — окно поверх карточки. Его открывает resource.js: по кнопке или сразу, если окно помечено data-open. #}
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
   <div class="row"><h2 id="delete-title">Удаление</h2></div>
-  <p>Удалить «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с {% if resource.is_tile %}коллекциями и {% endif %}тегами будут удалены. Корзины нет.{% if resource.cutter %} Вырез «{{ resource.cutter.name }}» останется в каталоге.{% endif %}{% if resource.modules.all %} Модули останутся без выреза: {% for module in resource.modules.all %}«{{ module.name }}»{% if not forloop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
-  <form method="post" action="{% url 'library:resource_detail' resource.pk %}" class="toolbar">
+  {% if chosen_type == "models" and usage %}
+  <p>Удалить модель «{{ resource.name }}» нельзя, пока на неё ссылаются изделия или модули. Сначала удалите их или назначьте им другую модель.</p>
+  <ul class="related">{% for item in usage.dependencies %}<li>{{ item }}</li>{% endfor %}</ul>
+  <div class="toolbar"><button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Закрыть</button></div>
+  {% else %}
+  <p>{% if chosen_type == "models" %}Удалить модель «{{ resource.name }}» из библиотеки? Файл STL, превью и связи с тегами будут удалены.{% elif chosen_type == "products" %}Удалить изделие «{{ resource.name }}» из библиотеки? Связи с коллекциями и тегами будут удалены. Модель «{{ shown.name }}» останется в каталоге.{% else %}Удалить модуль «{{ resource.name }}» из библиотеки? Связи с тегами будут удалены. Модель детали{% if cutter_facts %} и модель выреза останутся{% else %} останется{% endif %} в каталоге.{% endif %} Корзины нет.</p>
+  <form method="post" action="{{ resource.get_absolute_url }}" class="toolbar">
     {% csrf_token %}
     <input type="hidden" name="action" value="delete">
     <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
     <button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
   </form>
+  {% endif %}
 </dialog>
-{% if resource.cutter %}
-{% with cutter=resource.cutter %}
-<dialog id="delete-cutter-dialog" class="window small confirm" aria-labelledby="delete-cutter-title"{% if mode == "delete_cutter" %} data-open{% endif %}>
-  <div class="row"><h2 id="delete-cutter-title">Удаление выреза</h2></div>
-  <p>Удалить вырез «{{ cutter.name }}» из библиотеки? Он будет отвязан от модуля, его файл STL, превью и связи с тегами будут удалены. Корзины нет.{% if cutter.modules.all|length > 1 %} Без выреза останутся модули: {% for module in cutter.modules.all %}«{{ module.name }}»{% if not forloop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
-  <form method="post" action="{% url 'library:resource_detail' resource.pk %}" class="toolbar">
+{% if chosen_type != "models" %}
+{# Новый файл вместо текущей модели: проверка, предупреждения и дубликаты видны до сохранения. Окно открывает resource.js. #}
+<dialog id="link-dialog" class="window small" aria-labelledby="link-title">
+  <div class="row"><h2 id="link-title">Новая модель из файла</h2></div>
+  <form id="link-form" class="edit" method="post" action="{{ resource.get_absolute_url }}" enctype="multipart/form-data" hx-encoding="multipart/form-data">
     {% csrf_token %}
-    <input type="hidden" name="action" value="delete_cutter">
-    <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
-    <button type="button" class="with-icon" data-close autofocus>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
+    <input type="hidden" name="action" value="set_link">
+    <input type="hidden" name="slot" id="link-slot" value="model">
+    <input type="hidden" name="model_id" id="link-model-id">
+    <input type="file" class="visually-hidden" aria-label="Файл STL" name="stl" id="link-stl" accept=".stl"
+           hx-post="{% url 'library:link_check' %}" hx-trigger="change" hx-target="#link-report" hx-indicator="#link-checking">
+    <input type="file" name="preview" id="link-preview" hidden>
+    <p class="muted htmx-indicator" id="link-checking" role="status">Проверяем файл…</p>
+    <div id="link-report"></div>
+    <div class="toolbar">
+      <button id="link-save" class="primary with-icon" disabled>{% include "library/_icon.html" with icon="save" %}Сохранить</button>
+      <button type="button" class="with-icon" data-close>{% include "library/_icon.html" with icon="cancel" %}Отмена</button>
+    </div>
   </form>
 </dialog>
-{% endwith %}
 {% endif %}
 <dialog id="unsaved-dialog" class="window small confirm" aria-labelledby="unsaved-title">
   <div class="row"><h2 id="unsaved-title">Изменения не сохранены</h2></div>
