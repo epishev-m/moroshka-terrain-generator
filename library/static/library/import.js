@@ -1,5 +1,6 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
+import { autosize } from "./autosize.js";
 
 // Скрипт обслуживает окно импорта в каталоге.
 
@@ -47,6 +48,7 @@ function sync() {
     block.disabled = !isTile;
   }
   syncCollections(details);
+  autosize(fileInput.form);
   // Поле выреза появляется после проверки модуля: вырез без модуля не импортируется.
   if (cutterField) cutterField.hidden = batchMode || !report.children.length;
   const save = details.querySelector("#import-save");
@@ -123,6 +125,41 @@ cutterInput?.addEventListener("change", async () => {
   if (cutter && shown) tab = "cutter";
   refreshViewer();
   previous?.dispose();
+});
+
+// Вырез необязателен: выбранный файл можно убрать и импортировать модуль без него.
+cutterReport?.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-remove-cutter]")) return;
+  cutterInput.value = "";
+  cutterReport.replaceChildren();
+  setCutterPreview(null);
+  const previous = cutter;
+  cutter = null;
+  refreshViewer();
+  previous?.dispose();
+});
+
+// Общая очистка возвращает окно к началу: ни файлов, ни введённых данных.
+fileInput.form.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-import-reset]")) return;
+  generation += 1;
+  batchMode = false;
+  fileInput.value = "";
+  setPreview(null);
+  if (cutterInput) {
+    cutterInput.value = "";
+    setCutterPreview(null);
+  }
+  const previous = cutter;
+  cutter = null;
+  show(null);
+  previous?.dispose();
+  container.closest(".stage").hidden = true;
+  status.textContent = "";
+  report.replaceChildren();
+  cutterReport?.replaceChildren();
+  details.replaceChildren();
+  sync();
 });
 
 function summarize() {

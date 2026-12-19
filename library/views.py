@@ -243,7 +243,6 @@ def resource_import(request):
 def resource_import_batch(request):
     """Общие свойства для нескольких файлов. Сами файлы браузер отправляет по одному."""
     context = {
-        "batch": True,
         "tag_groups": TagGroup.objects.prefetch_related("tags"),
         "groups": TechnicalGroup.objects.prefetch_related("collections"),
     }

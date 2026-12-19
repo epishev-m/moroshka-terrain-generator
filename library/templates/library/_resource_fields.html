@@ -1,8 +1,4 @@
-{% if not batch and not fields_in_report %}
-<label>Название <input type="text" name="name" required maxlength="200" value="{{ name }}"></label>
-<label>Описание <textarea name="description" rows="3">{{ values.description }}</textarea></label>
-{% endif %}
-
+{# Название и описание стоят в таблице данных файла, здесь только свойства. #}
 {% if not resource or resource.is_tile %}
 <fieldset data-tile-only>
   <label>Группа

@@ -11,13 +11,13 @@
 {% endif %}
 {% endif %}</div>
 <div id="import-cutter-report" hx-swap-oob="innerHTML">{% if cutter %}
-<dl class="facts">
+<dl class="facts aligned">
   <dt>Файл</dt>
   <dd class="file-row">{{ cutter_file_name }} <label for="import-cutter" class="file-button with-icon small" title="Выбрать другой файл" aria-label="Выбрать другой файл"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></label></dd>
   <dt><label for="import-cutter-title">Название</label></dt>
   <dd><input type="text" name="cutter_title" id="import-cutter-title" maxlength="200" value="{{ cutter_title }}"></dd>
   <dt><label for="import-cutter-description">Описание</label></dt>
-  <dd><textarea name="cutter_description" id="import-cutter-description" rows="2">{{ values.cutter_description }}</textarea></dd>
+  <dd><textarea name="cutter_description" id="import-cutter-description" class="autosize" rows="1">{{ values.cutter_description }}</textarea></dd>
   <dt>Габариты</dt>
   <dd>{{ cutter.report.size_mm.0|mm }} × {{ cutter.report.size_mm.1|mm }} × {{ cutter.report.size_mm.2|mm }} мм</dd>
   <dt>Треугольников</dt>
@@ -32,12 +32,16 @@
   <ul>{% for duplicate in cutter.duplicates %}<li><a class="link" href="{% url 'library:resource_detail' duplicate.pk %}">{{ duplicate.name }}</a> · {{ duplicate.get_kind_display }} · ID {{ duplicate.pk }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
+<div class="actions">
+  <button type="button" class="with-icon" data-remove-cutter title="Модуль будет импортирован без выреза">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
+</div>
 {% endif %}</div>
 {% if check %}
-{% include "library/_resource_fields.html" with fields_in_report=True %}
+{% include "library/_resource_fields.html" %}
 
 <div class="actions">
   <button id="import-save" class="primary with-icon">{% include "library/_icon.html" with icon="save" %}{% if check.duplicates %}Импортировать отдельно{% else %}Сохранить{% endif %}</button>
+  <button type="button" class="with-icon" data-import-reset title="Убрать выбранные файлы и введённые данные">{% include "library/_icon.html" with icon="cancel" %}Очистить</button>
   <small id="import-save-hint">Кнопка станет доступна, когда будет готово превью.</small>
   <small class="htmx-indicator" role="status">Сохраняем…</small>
 </div>

@@ -124,7 +124,7 @@
       <p class="muted viewer-status" hidden></p>
     </div>
     <div class="panel divided">
-      {% include "library/_resource_fields.html" with fields_in_report=True %}
+      {% include "library/_resource_fields.html" %}
       {% if resource.is_tile and resource.collections.all %}<p class="muted">Сменить группу можно только у плитки без коллекций. Сначала снимите отметки коллекций и сохраните.</p>{% endif %}
       {# Кнопка появляется вместе с первой правкой. После отказа сервера правка уже есть. #}
       <div class="actions" id="resource-save-row"{% if not error %} hidden{% endif %}>

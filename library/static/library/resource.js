@@ -1,5 +1,6 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
+import { autosize } from "./autosize.js";
 
 const dialog = document.getElementById("resource-dialog");
 const form = document.getElementById("resource-form");
@@ -39,16 +40,7 @@ form.addEventListener("input", () => {
   dirty = true;
   saveRow.hidden = false;
 });
-
-// Описание растёт вместе с текстом: полосы прокрутки в поле нет.
-function fit(area) {
-  area.style.height = "auto";
-  area.style.height = `${area.scrollHeight + area.offsetHeight - area.clientHeight}px`;
-}
-for (const area of form.querySelectorAll("textarea.autosize")) {
-  fit(area);
-  area.addEventListener("input", () => fit(area));
-}
+autosize(form);
 function askToSave(event) {
   if (!dirty) return;
   event.preventDefault();
