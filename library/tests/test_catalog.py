@@ -24,18 +24,24 @@ class CatalogData(TestCase):
         cls.metal = Tag.objects.create(name="Металл", group=material)
         cls.wood = Tag.objects.create(name="Дерево", group=material)
 
-        cls.masonry = cls.tile("Каменная кладка", cls.standard, [cls.fantasy], [cls.catacombs], True)
+        cls.masonry = cls.template("Каменная кладка", [cls.fantasy])
         cls.armor = cls.tile("Бронеплита", cls.compact, [cls.scifi, cls.metal], [cls.station])
-        cls.planks = cls.tile("Дощатый настил", cls.standard, [cls.fantasy, cls.wood], [], True)
+        cls.planks = cls.template("Дощатый настил", [cls.fantasy, cls.wood])
         cls.smooth = cls.tile("Гладкая плита", cls.large, [cls.universal], [])
         cls.hatch = cls.element("Ревизионный люк", [cls.scifi, cls.metal])
         cls.ring = cls.element("Кольцо с проушиной", [cls.fantasy, cls.metal, cls.wood])
 
     @staticmethod
-    def tile(name, group, tags, collections, is_template=False):
-        resource = make_resource(name=name, technical_group=group, is_template=is_template)
+    def tile(name, group, tags, collections):
+        resource = make_resource(name=name, technical_group=group)
         resource.tags.set(tags)
         resource.collections.set(collections)
+        return resource
+
+    @staticmethod
+    def template(name, tags):
+        resource = make_resource(name=name, kind=Resource.Kind.TEMPLATE)
+        resource.tags.set(tags)
         return resource
 
     @staticmethod
@@ -90,31 +96,25 @@ class FindResourcesTests(CatalogData):
                 )
 
     def test_collections_and_without_collection(self):
-        self.assertFound([self.masonry], collection_ids=[self.catacombs.pk])
+        """Коллекции есть только у плиток: шаблоны и модули с ними в выдачу не попадают."""
+        self.assertFound([], collection_ids=[self.catacombs.pk])
+        self.assertFound([self.armor], collection_ids=[self.catacombs.pk, self.station.pk])
+        self.assertFound([self.smooth], without_collection=True)
         self.assertFound(
-            [self.masonry, self.armor], collection_ids=[self.catacombs.pk, self.station.pk]
-        )
-        self.assertFound([self.planks, self.smooth], without_collection=True)
-        self.assertFound(
-            [self.masonry, self.planks, self.smooth],
-            collection_ids=[self.catacombs.pk],
-            without_collection=True,
+            [self.armor, self.smooth], collection_ids=[self.station.pk], without_collection=True
         )
 
     def test_tile_in_two_collections_is_listed_once(self):
-        second = Collection.objects.create(name="Подземелье", technical_group=self.standard)
-        self.masonry.collections.add(second)
-        found = services.find_resources(collection_ids=[self.catacombs.pk, second.pk])
-        self.assertEqual([r.pk for r in found], [self.masonry.pk])
+        second = Collection.objects.create(name="Орбита", technical_group=self.compact)
+        self.armor.collections.add(second)
+        found = services.find_resources(collection_ids=[self.station.pk, second.pk])
+        self.assertEqual([r.pk for r in found], [self.armor.pk])
 
     def test_catalog_types_split_models_templates_and_modules(self):
-        """Сценарии приёмки: типы каталога, шаблон без коллекции."""
+        """Сценарий приёмки: типы каталога."""
         self.assertFound([self.armor, self.smooth], catalog_type=CatalogType.MODELS)
         self.assertFound([self.masonry, self.planks], catalog_type=CatalogType.TEMPLATES)
         self.assertFound([self.hatch, self.ring], catalog_type=CatalogType.MODULES)
-        self.assertFound(
-            [self.planks], catalog_type=CatalogType.TEMPLATES, without_collection=True
-        )
         self.assertFound([self.smooth], catalog_type=CatalogType.MODELS, without_collection=True)
 
 
@@ -143,9 +143,7 @@ class CatalogPageTests(CatalogData):
         self.assertEqual(
             self.names(self.open(type="templates")), ["Дощатый настил", "Каменная кладка"]
         )
-        self.assertEqual(
-            self.names(self.open(type="templates", collection=["none"])), ["Дощатый настил"]
-        )
+        self.assertEqual(self.names(self.open(type="models", collection=["none"])), ["Гладкая плита"])
 
     def test_types_are_links_in_navigation(self):
         url = reverse("library:catalog")
@@ -163,12 +161,12 @@ class CatalogPageTests(CatalogData):
 
     def test_filters_come_from_address(self):
         response = self.open(
-            type="templates",
-            q="к",
+            type="models",
+            q="пли",
             group=[self.standard.pk, self.compact.pk],
-            tag=[self.fantasy.pk],
+            tag=[self.scifi.pk, self.universal.pk],
         )
-        self.assertEqual(self.names(response), ["Каменная кладка"])
+        self.assertEqual(self.names(response), ["Бронеплита"])
         self.assertContains(response, "Найдено 1")
         elements = self.open(type="modules", q="к", tag=[self.fantasy.pk])
         self.assertEqual(self.names(elements), ["Кольцо с проушиной"])
@@ -178,7 +176,7 @@ class CatalogPageTests(CatalogData):
         self.assertEqual(len(response.context["resources"]), 2)
 
     def test_import_window_takes_kind_from_type(self):
-        kinds = {"models": "tile", "templates": "tile", "modules": "element", "cutters": "cutter"}
+        kinds = {"models": "tile", "templates": "template", "modules": "element", "cutters": "cutter"}
         for catalog_type, kind in kinds.items():
             with self.subTest(catalog_type):
                 page = self.open(type=catalog_type)
@@ -187,9 +185,6 @@ class CatalogPageTests(CatalogData):
                 self.assertContains(page, f'hx-post="{reverse("library:resource_import")}"')
                 self.assertContains(page, "three.module.min.js")
                 self.assertNotContains(page, "<select")
-                self.assertContains(
-                    page, 'name="preset_template" value="1"', count=int(catalog_type == "templates")
-                )
         self.assertEqual(self.client.get(reverse("library:resource_import")).status_code, 405)
 
     def test_panel_lists_filters_and_marks_selection(self):
@@ -203,6 +198,13 @@ class CatalogPageTests(CatalogData):
             response, f'name="group" value="{self.standard.pk}" checked', html=False
         )
         self.assertEqual(response.context["counts"], {"group": 1, "collection": 2, "tag": 0})
+
+    def test_templates_disable_and_ignore_tile_filters(self):
+        response = self.open(type="templates", group=[self.large.pk], collection=["none"])
+        self.assertEqual(self.names(response), ["Дощатый настил", "Каменная кладка"])
+        self.assertContains(response, 'name="collection" value="none" disabled')
+        self.assertContains(response, f'name="group" value="{self.large.pk}" disabled')
+        self.assertEqual(response.context["counts"], {"group": 0, "collection": 0, "tag": 0})
 
     def test_elements_disable_and_ignore_tile_filters(self):
         response = self.open(type="modules", collection=[self.catacombs.pk])

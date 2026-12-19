@@ -127,21 +127,14 @@ class ImportServiceTests(MediaCase):
                 with tile.stl.open("rb") as stored:
                     self.assertEqual(stored.read(), original)
 
-    def test_tile_with_collections_tags_and_template_flag(self):
+    def test_tile_with_collections_and_tags(self):
         collection = services.create_collection("Катакомбы", self.group.pk)
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
 
-        tile = self.import_tile(
-            box_stl(), collection_ids=[collection.pk], tag_ids=[str(tag.pk)], is_template=True
-        )
-        bare = self.import_tile(box_stl(extents=(20, 20, 5)), is_template=True)
+        tile = self.import_tile(box_stl(), collection_ids=[collection.pk], tag_ids=[str(tag.pk)])
 
         self.assertEqual(list(tile.collections.all()), [collection])
         self.assertEqual(list(tile.tags.all()), [tag])
-        templates_without_collection = Resource.objects.filter(
-            is_template=True, collections__isnull=True
-        )
-        self.assertEqual(list(templates_without_collection), [bare])
 
     def test_collection_of_another_group_cannot_be_assigned(self):
         """Сценарий: назначить плитке коллекцию другой группы."""
@@ -151,15 +144,21 @@ class ImportServiceTests(MediaCase):
         self.assertFalse(Resource.objects.exists())
         self.assertEqual(self.stored_files(), [])
 
-    def test_tile_needs_group_and_element_ignores_tile_fields(self):
+    def test_tile_needs_group_and_other_kinds_ignore_tile_fields(self):
         with self.assertRaises(LibraryError):
             self.import_tile(box_stl(), technical_group_id="")
 
-        element = self.import_resource(
-            box_stl(), kind="element", technical_group_id=self.group.pk, is_template=True
-        )
-        self.assertIsNone(element.technical_group)
-        self.assertFalse(element.is_template)
+        collection = services.create_collection("Катакомбы", self.group.pk)
+        for kind in ("element", "template"):
+            with self.subTest(kind):
+                resource = self.import_resource(
+                    box_stl(), kind=kind, technical_group_id=self.group.pk,
+                    collection_ids=[collection.pk], allow_duplicate=True,
+                )
+                self.assertEqual(resource.kind, kind)
+                self.assertIsNone(resource.technical_group)
+                self.assertEqual(resource.cell_shape, "")
+                self.assertFalse(resource.collections.exists())
 
     def test_preview_name_and_known_tags_are_required(self):
         for fields in ({"preview_png": b""}, {"preview_png": b"<svg/>"}, {"name": " "}, {"tag_ids": [999]}):
@@ -191,11 +190,6 @@ class ImportPageTests(MediaCase):
         fields.setdefault("technical_group_id", self.group.pk)
         fields.setdefault("name", "Плита")
         return self.upload("resource_import", stl_bytes, **fields)
-
-    def test_import_from_templates_presets_template_flag(self):
-        checked = 'name="is_template" value="1" checked'
-        self.assertContains(self.upload("resource_import_check", box_stl(), preset_template="1"), checked)
-        self.assertNotContains(self.upload("resource_import_check", box_stl()), checked)
 
     def test_check_shows_size_and_form_without_size_inputs(self):
         """Сценарий: плитка 49,8 × 49,8 × 5 мм, ручной ввод размеров недоступен."""
@@ -230,15 +224,17 @@ class ImportPageTests(MediaCase):
         self.assertContains(card, "Поверхность не замкнута")
 
     def test_save_redirects_to_card_with_measured_size(self):
-        response = self.save(box_stl(), name="Каменная кладка", is_template="1")
+        response = self.save(box_stl(), name="Каменная кладка", kind="template")
         tile = Resource.objects.get()
+        self.assertIsNone(tile.technical_group)
         self.assertEqual(response["HX-Redirect"], reverse("library:resource_detail", args=[tile.pk]))
 
         card = self.client.get(response["HX-Redirect"])
         self.assertContains(card, "Каменная кладка")
         self.assertContains(card, "49,8 × 49,8 × 5 мм")
-        self.assertContains(card, "Без коллекции")
         self.assertNotContains(card, "size_")
+        for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"', "is_template"):
+            self.assertNotContains(card, text)
 
         templates = reverse("library:catalog") + "?type=templates"
         self.assertContains(card, f'href="{templates}" class="on"')
@@ -319,7 +315,7 @@ class BatchImportPageTests(MediaCase):
 
         for file_name, stl in originals.items():
             response = self.send(
-                stl, file_name, collections=[collection.pk], tags=[tag.pk], is_template="1"
+                stl, file_name, collections=[collection.pk], tags=[tag.pk]
             )
             tile = Resource.objects.get(name=file_name.removesuffix(".stl"))
             self.assertContains(response, reverse("library:resource_detail", args=[tile.pk]))
@@ -328,7 +324,6 @@ class BatchImportPageTests(MediaCase):
             self.assertEqual(tile.technical_group, self.group)
             self.assertEqual(list(tile.collections.all()), [collection])
             self.assertEqual(list(tile.tags.all()), [tag])
-            self.assertTrue(tile.is_template)
         self.assertEqual(Resource.objects.count(), 3)
 
     def test_rejected_file_does_not_stop_the_others(self):
@@ -356,7 +351,7 @@ class BatchImportPageTests(MediaCase):
         self.assertEqual(sorted(Resource.objects.values_list("name", flat=True)), ["copy", "floor"])
 
     def test_element_ignores_tile_fields(self):
-        self.send(box_stl(), "Люк.stl", kind="element", is_template="1")
+        self.send(box_stl(), "Люк.stl", kind="element")
         element = Resource.objects.get()
         self.assertEqual(element.kind, Resource.Kind.ELEMENT)
         self.assertIsNone(element.technical_group)

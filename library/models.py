@@ -97,7 +97,7 @@ class Tag(NamedModel):
 
 
 class CatalogType(models.TextChoices):
-    """Типы в меню каталога. В базе не хранятся: тип следует из вида и признака шаблона."""
+    """Типы в меню каталога. В базе не хранятся: тип следует из вида ресурса."""
 
     MODELS = "models", "Готовые модели"
     TEMPLATES = "templates", "Шаблоны"
@@ -106,10 +106,11 @@ class CatalogType(models.TextChoices):
 
 
 class Resource(NamedModel):
-    """Плитка, модуль или вырез: одна карточка каталога с одним текущим STL."""
+    """Плитка, шаблон, модуль или вырез: одна карточка каталога с одним текущим STL."""
 
     class Kind(models.TextChoices):
         TILE = "tile", "Модель"
+        TEMPLATE = "template", "Шаблон"
         ELEMENT = "element", "Модуль"
         CUTTER = "cutter", "Вырез"
 
@@ -144,7 +145,7 @@ class Resource(NamedModel):
         verbose_name="вырез",
     )
 
-    # Только для плиток. У модуля связей с техническими группами нет.
+    # Только для плиток. У шаблона, модуля и выреза нет группы, коллекций и формы клетки.
     technical_group = models.ForeignKey(
         TechnicalGroup,
         on_delete=models.PROTECT,
@@ -159,7 +160,6 @@ class Resource(NamedModel):
     cell_shape = models.CharField(
         "форма клетки", max_length=16, choices=CellShape.choices, blank=True
     )
-    is_template = models.BooleanField("шаблон", default=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -177,24 +177,18 @@ class Resource(NamedModel):
                         cell_shape="rectangle",
                         cutter__isnull=True,
                     )
+                    | Q(kind="element", technical_group__isnull=True, cell_shape="")
                     | Q(
-                        kind="element",
+                        kind__in=["template", "cutter"],
                         technical_group__isnull=True,
                         cell_shape="",
-                        is_template=False,
-                    )
-                    | Q(
-                        kind="cutter",
-                        technical_group__isnull=True,
-                        cell_shape="",
-                        is_template=False,
                         cutter__isnull=True,
                     )
                 ),
                 name="resource_tile_fields_match_kind",
                 violation_error_message=(
-                    "Плитке нужны техническая группа и форма клетки. У модуля и выреза нет "
-                    "группы, формы клетки и признака шаблона. Вырез привязывают только к модулю."
+                    "Плитке нужны техническая группа и форма клетки. У шаблона, модуля и выреза "
+                    "нет группы и формы клетки. Вырез привязывают только к модулю."
                 ),
             ),
         ]
@@ -202,6 +196,10 @@ class Resource(NamedModel):
     @property
     def is_tile(self):
         return self.kind == self.Kind.TILE
+
+    @property
+    def is_template(self):
+        return self.kind == self.Kind.TEMPLATE
 
     @property
     def is_module(self):

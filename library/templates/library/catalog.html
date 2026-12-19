@@ -67,19 +67,18 @@
     {# Вид ресурса задаёт открытый тип каталога. #}
     <dialog id="import-dialog" class="window" aria-labelledby="import-title">
       <div class="row">
-        <h2 id="import-title">{% if preset_template %}Новый шаблон{% elif import_kind == "element" %}Новый модуль{% elif import_kind == "cutter" %}Новый вырез{% else %}Новая модель{% endif %}</h2>
+        <h2 id="import-title">{% if import_kind == "template" %}Новый шаблон{% elif import_kind == "element" %}Новый модуль{% elif import_kind == "cutter" %}Новый вырез{% else %}Новая модель{% endif %}</h2>
         <button type="button" id="import-close" class="icon-button" title="Закрыть" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <form id="import-form" class="side detail edit" method="post" enctype="multipart/form-data"
             hx-post="{% url 'library:resource_import' %}" hx-target="#import-details" hx-encoding="multipart/form-data">
         {% csrf_token %}
         <input type="hidden" name="kind" id="import-kind" value="{{ import_kind }}">
-        {% if preset_template %}<input type="hidden" name="preset_template" value="1">{% endif %}
         <div class="panel">
           {# Окно выбора файла открывает только кнопка: подпись и имя файла — обычный текст. #}
           <div class="file">
-            <h3 class="caption">{% if preset_template %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}</h3>
-            <input type="file" class="visually-hidden" aria-label="{% if preset_template %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}" name="stl" id="import-stl" accept=".stl" required autofocus
+            <h3 class="caption">{% if import_kind == "template" %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}</h3>
+            <input type="file" class="visually-hidden" aria-label="{% if import_kind == "template" %}Файл шаблона{% elif import_kind == "element" %}Файл модуля{% elif import_kind == "cutter" %}Файл выреза{% else %}Файл модели{% endif %}" name="stl" id="import-stl" accept=".stl" required autofocus
                    data-batch-url="{% url 'library:resource_import_batch' %}"
                    data-item-url="{% url 'library:resource_import_item' %}"
                    hx-post="{% url 'library:resource_import_check' %}" hx-trigger="change" hx-indicator="#import-checking">

@@ -70,11 +70,11 @@ class ResourceTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             make_resource(kind=Resource.Kind.TILE)
 
-    def test_element_cannot_have_group_or_template_flag(self):
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(kind=Resource.Kind.ELEMENT, technical_group=self.group)
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            make_resource(kind=Resource.Kind.ELEMENT, is_template=True)
+    def test_only_tile_has_group(self):
+        for kind in (Resource.Kind.ELEMENT, Resource.Kind.TEMPLATE, Resource.Kind.CUTTER):
+            with self.subTest(kind), self.assertRaises(IntegrityError), transaction.atomic():
+                make_resource(kind=kind, technical_group=self.group)
+        self.assertTrue(make_resource(kind=Resource.Kind.TEMPLATE).is_template)
         element = make_resource(kind=Resource.Kind.ELEMENT)
         self.assertFalse(element.is_tile)
 

@@ -37,7 +37,6 @@ class ResourceCase(MediaCase):
             tag_ids=[tag.pk for tag in resource.tags.all()],
             technical_group_id=resource.technical_group_id,
             collection_ids=[collection.pk for collection in resource.collections.all()],
-            is_template=resource.is_template,
         )
         return services.update_resource(resource.pk, **{**fields, **changes})
 
@@ -54,13 +53,12 @@ class UpdateResourceTests(ResourceCase):
 
         self.update(
             tile, name="  Каменная кладка ", description=" Сырой камень ", tag_ids=[str(tag.pk)],
-            collection_ids=[self.catacombs.pk], is_template=True,
+            collection_ids=[self.catacombs.pk],
         )
 
         tile.refresh_from_db()
         self.assertEqual((tile.name, tile.description), ("Каменная кладка", "Сырой камень"))
         self.assertEqual(tile.name_normalized, "каменная кладка")
-        self.assertTrue(tile.is_template)
         self.assertEqual(list(tile.tags.all()), [tag])
         self.assertEqual(list(tile.collections.all()), [self.catacombs])
         after, files_after = self.snapshot(tile)
@@ -118,22 +116,15 @@ class UpdateResourceTests(ResourceCase):
         self.assertEqual(tile.technical_group, self.standard)
         self.assertEqual(list(tile.collections.all()), [self.crypt])
 
-    def test_template_flag_toggles_on_a_tile_without_collection(self):
-        """Сценарий: плитку без коллекции отметить шаблоном."""
+    def test_template_is_a_kind_that_edits_do_not_change(self):
+        """Сценарий: шаблон и готовая модель — разные сущности."""
         tile = self.make()
-        row, files = self.snapshot(tile)
+        template = self.make(box_stl(extents=(20, 20, 5)), kind=Resource.Kind.TEMPLATE, name="Основа")
 
-        self.update(tile, is_template=True)
-        found = services.find_resources(
-            catalog_type=CatalogType.TEMPLATES, without_collection=True
-        )
-        self.assertEqual([r.pk for r in found], [tile.pk])
-        self.assertFalse(services.find_resources(catalog_type=CatalogType.MODELS))
-        self.assertEqual(self.stored_files(), files)
-        self.assertEqual(Resource.objects.get(pk=tile.pk).stl_sha256, row["stl_sha256"])
+        self.update(tile, name="Кладка")
+        self.update(template, name="Заготовка")
 
-        self.update(tile, is_template=False)
-        self.assertFalse(services.find_resources(catalog_type=CatalogType.TEMPLATES))
+        self.assertEqual(services.find_resources(catalog_type=CatalogType.TEMPLATES).get().pk, template.pk)
         self.assertEqual(services.find_resources(catalog_type=CatalogType.MODELS).get().pk, tile.pk)
 
     def test_element_gets_several_tags_of_one_group(self):
@@ -150,15 +141,17 @@ class UpdateResourceTests(ResourceCase):
             with self.subTest(chosen):
                 self.assertEqual([r.pk for r in services.find_resources(tag_ids=chosen)], [hatch.pk])
 
-    def test_element_ignores_tile_fields(self):
-        hatch = self.make(kind=Resource.Kind.ELEMENT, name="Люк")
-        self.update(
-            hatch, technical_group_id=self.standard.pk, collection_ids=[self.crypt.pk], is_template=True
-        )
-        hatch.refresh_from_db()
-        self.assertIsNone(hatch.technical_group)
-        self.assertFalse(hatch.is_template)
-        self.assertFalse(hatch.collections.exists())
+    def test_element_and_template_ignore_tile_fields(self):
+        for kind in (Resource.Kind.ELEMENT, Resource.Kind.TEMPLATE):
+            with self.subTest(kind):
+                resource = self.make(kind=kind, name="Люк", allow_duplicate=True)
+                self.update(
+                    resource, technical_group_id=self.standard.pk, collection_ids=[self.crypt.pk]
+                )
+                resource.refresh_from_db()
+                self.assertEqual(resource.kind, kind)
+                self.assertIsNone(resource.technical_group)
+                self.assertFalse(resource.collections.exists())
 
     def test_invalid_input_changes_nothing(self):
         tile = self.make(collection_ids=[self.crypt.pk])
@@ -179,7 +172,7 @@ class ReplaceSTLTests(ResourceCase):
         """Сценарий: заменить файл плитки, входящей в две коллекции."""
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
         tile = self.make(
-            name="Кладка", description="Сырой камень", tag_ids=[tag.pk], is_template=True,
+            name="Кладка", description="Сырой камень", tag_ids=[tag.pk],
             collection_ids=[self.catacombs.pk, self.crypt.pk],
         )
         replacement = problem_stl("open_surface")
@@ -187,7 +180,7 @@ class ReplaceSTLTests(ResourceCase):
         self.replace(tile, replacement)
 
         fresh = Resource.objects.get(pk=tile.pk)
-        self.assertEqual((fresh.name, fresh.description, fresh.is_template), ("Кладка", "Сырой камень", True))
+        self.assertEqual((fresh.name, fresh.description), ("Кладка", "Сырой камень"))
         self.assertEqual(list(fresh.tags.all()), [tag])
         self.assertEqual(set(fresh.collections.all()), {self.catacombs, self.crypt})
         for collection in (self.catacombs, self.crypt):
@@ -282,7 +275,7 @@ class ResourcePageTests(ResourceCase):
 
     def test_card_is_a_window_over_the_list_of_its_type(self):
         tile = self.make()
-        template = self.make(box_stl(extents=(20, 20, 5)), name="Заготовка", is_template=True)
+        template = self.make(box_stl(extents=(20, 20, 5)), name="Заготовка", kind=Resource.Kind.TEMPLATE)
         card = self.client.get(self.url(tile))
         self.assertContains(card, 'id="resource-dialog"')
         self.assertContains(card, 'id="resource-viewer"')
@@ -296,7 +289,12 @@ class ResourcePageTests(ResourceCase):
         # Окно на странице одно: импорт открывается из списка без карточки.
         self.assertNotContains(card, "import-dialog")
         self.assertNotContains(card, "import.js")
-        self.assertContains(self.client.get(self.url(template)), 'href="/library/?type=templates"')
+        self.assertContains(card, "Форма клетки")
+        template_card = self.client.get(self.url(template))
+        self.assertContains(template_card, 'href="/library/?type=templates"')
+        self.assertContains(template_card, "◇ Шаблон")
+        for text in ("Форма клетки", "<dt>Размер</dt>", "technical_group_id", 'name="collections"'):
+            self.assertNotContains(template_card, text)
 
     def test_model_address_returns_stored_bytes_inline(self):
         tile = self.make()
@@ -306,7 +304,7 @@ class ResourcePageTests(ResourceCase):
 
     def test_edit_form_shows_current_values_and_no_size_inputs(self):
         tag = services.create_tag("Камень", services.create_tag_group("Материал").pk)
-        tile = self.make(name="Кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk], is_template=True)
+        tile = self.make(name="Кладка", tag_ids=[tag.pk], collection_ids=[self.crypt.pk])
 
         form = self.client.get(self.url(tile))
 
@@ -315,7 +313,7 @@ class ResourcePageTests(ResourceCase):
         self.assertContains(form, f'name="collections" value="{self.crypt.pk}" checked')
         self.assertNotContains(form, f'name="collections" value="{self.catacombs.pk}" checked')
         self.assertContains(form, f'name="tags" value="{tag.pk}" checked')
-        self.assertContains(form, 'name="is_template" value="1" checked')
+        self.assertNotContains(form, "is_template")
         self.assertNotContains(form, "size_")
 
     def test_element_form_has_no_tile_fields(self):
@@ -331,20 +329,19 @@ class ResourcePageTests(ResourceCase):
     def test_update_saves_and_returns_to_the_card(self):
         tile = self.make()
         response = self.post_update(
-            tile, name="Кладка", description="Сырой камень", collections=[self.crypt.pk], is_template="1"
+            tile, name="Кладка", description="Сырой камень", collections=[self.crypt.pk]
         )
         self.assertRedirects(response, self.url(tile))
         card = self.client.get(self.url(tile))
         self.assertContains(card, "Кладка")
         self.assertContains(card, "Сырой камень")
         self.assertContains(card, "Склеп")
-        self.assertContains(card, "◇ Шаблон")
 
     def test_save_on_closing_goes_to_the_list_of_the_saved_type(self):
         tile = self.make()
         self.assertContains(self.client.get(self.url(tile)), 'id="unsaved-dialog"')
-        response = self.post_update(tile, name="Кладка", is_template="1", then="close")
-        self.assertRedirects(response, reverse("library:catalog") + "?type=templates")
+        response = self.post_update(tile, name="Кладка", then="close")
+        self.assertRedirects(response, reverse("library:catalog") + "?type=models")
         tile.refresh_from_db()
         self.assertEqual(tile.name, "Кладка")
 

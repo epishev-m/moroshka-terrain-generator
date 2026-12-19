@@ -291,7 +291,6 @@ def import_resource(
     tag_ids=(),
     technical_group_id=None,
     collection_ids=(),
-    is_template=False,
     allow_duplicate=False,
     cutter_check=None,
     cutter_name="",
@@ -301,9 +300,9 @@ def import_resource(
 ):
     """Создать ресурс из проверенного STL.
 
-    Превью рисует браузер, без него ресурс не сохраняем. У модуля поля плитки
-    (группа, коллекции, шаблон) молча отбрасываются: форма импорта общая, и
-    скрытые поля могут прийти с прежними значениями. По той же причине вырез
+    Превью рисует браузер, без него ресурс не сохраняем. Группа и коллекции есть
+    только у плитки, у остальных видов они молча отбрасываются: форма импорта
+    общая, и скрытые поля могут прийти с прежними значениями. По той же причине вырез
     принимается только у модуля. Из него получается отдельный ресурс-вырез,
     привязанный к модулю.
     """
@@ -329,7 +328,6 @@ def import_resource(
                     "Выбранная коллекция не найдена. Выберите файл заново.",
                 )
                 resource.cell_shape = Resource.CellShape.RECTANGLE
-                resource.is_template = bool(is_template)
             elif with_cutter:
                 # Без своего названия вырез называется по модулю.
                 cutter = Resource(
@@ -359,7 +357,6 @@ def update_resource(
     tag_ids=(),
     technical_group_id=None,
     collection_ids=(),
-    is_template=False,
     cutter_title=None,
     cutter_description="",
 ):
@@ -370,7 +367,7 @@ def update_resource(
 
     Группу плитки можно сменить, только если до правки плитка не входила
     ни в одну коллекцию. Снять коллекции и сменить группу одной правкой нельзя.
-    У модуля поля плитки отбрасываются, как при импорте.
+    У остальных видов группа и коллекции отбрасываются, как при импорте.
     """
     resource = _locked(Resource, resource_id)
     tags = _chosen_many(Tag, tag_ids, "Выбранный тег не найден. Откройте карточку заново.")
@@ -384,7 +381,6 @@ def update_resource(
                 "входит в коллекции. Сначала исключите её из всех коллекций и сохраните."
             )
         resource.technical_group = group
-        resource.is_template = bool(is_template)
     resource.name = _clean_name(name)
     resource.description = description.strip()
     resource.save()
@@ -514,6 +510,14 @@ def delete_module_cutter(module_id):
     _delete_files(files)
 
 
+CATALOG_KIND = {
+    CatalogType.MODELS: Resource.Kind.TILE,
+    CatalogType.TEMPLATES: Resource.Kind.TEMPLATE,
+    CatalogType.MODULES: Resource.Kind.ELEMENT,
+    CatalogType.CUTTERS: Resource.Kind.CUTTER,
+}
+
+
 def library_summary():
     """Числа для плиток разделов на главной странице и в администрировании."""
     return {
@@ -540,19 +544,12 @@ def find_resources(
 ):
     """Выдача каталога по правилам из docs/library.md, «Навигация».
 
-    Готовые модели — плитки без признака шаблона, шаблоны — плитки с ним.
     Группа ограничивает только плитки. Коллекции есть только у плиток,
-    поэтому с ними модули и вырезы в выдачу не попадают.
+    поэтому с ними шаблоны, модули и вырезы в выдачу не попадают.
     """
     resources = Resource.objects.all()
-    if catalog_type == CatalogType.MODULES:
-        resources = resources.filter(kind=Resource.Kind.ELEMENT)
-    elif catalog_type == CatalogType.CUTTERS:
-        resources = resources.filter(kind=Resource.Kind.CUTTER)
-    elif catalog_type:
-        resources = resources.filter(
-            kind=Resource.Kind.TILE, is_template=catalog_type == CatalogType.TEMPLATES
-        )
+    if catalog_type:
+        resources = resources.filter(kind=CATALOG_KIND[catalog_type])
     if kind:
         resources = resources.filter(kind=kind)
     needle = normalize_name(query or "")

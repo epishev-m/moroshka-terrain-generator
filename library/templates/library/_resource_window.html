@@ -2,7 +2,7 @@
 {# Карточка ресурса устроена как окно импорта: данные файла, просмотр, свойства. Окно открывает resource.js. #}
 <dialog id="resource-dialog" class="window" aria-labelledby="resource-title">
   <div class="row">
-    <h2 id="resource-title">{% if resource.is_template %}Шаблон{% else %}{{ resource.get_kind_display }}{% endif %}</h2>
+    <h2 id="resource-title">{{ resource.get_kind_display }}</h2>
     <a class="button icon-button" id="resource-close" href="{{ reset_url }}" title="Закрыть" aria-label="Закрыть" autofocus>{% include "library/_icon.html" with icon="cancel" %}</a>
   </div>
   {# Удаление и связь с вырезом отправляет отдельная форма: в форме свойств кнопка одна, и Enter в поле сохраняет. #}

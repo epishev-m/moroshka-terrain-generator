@@ -46,10 +46,10 @@ def _catalog_nav(chosen_type=""):
 def _catalog_context(request, chosen_type, params):
     """Список ресурсов одного типа с поиском и отметками фильтров из params."""
     query = params.get("q", "").strip()
-    group_ids = _ids(params.getlist("group"))
     tag_ids = _ids(params.getlist("tag"))
-    # Коллекции относятся к плиткам: без плиток в выдаче их нет в панели и в запросе.
-    tile_filters = chosen_type in (CatalogType.MODELS, CatalogType.TEMPLATES)
+    # Группы и коллекции относятся к плиткам: без плиток в выдаче их нет в панели и в запросе.
+    tile_filters = chosen_type == CatalogType.MODELS
+    group_ids = _ids(params.getlist("group")) if tile_filters else []
     collection_ids = _ids(params.getlist("collection")) if tile_filters else []
     without_collection = tile_filters and NO_COLLECTION in params.getlist("collection")
 
@@ -66,8 +66,7 @@ def _catalog_context(request, chosen_type, params):
         **_catalog_nav(chosen_type),
         "title": CatalogType(chosen_type).label,
         "page_url": page_url,
-        "import_kind": IMPORT_KIND[chosen_type],
-        "preset_template": chosen_type == CatalogType.TEMPLATES,
+        "import_kind": services.CATALOG_KIND[chosen_type],
         "reset_url": f"{page_url}?type={chosen_type}",
         "resources": resources.select_related("technical_group").prefetch_related("tags"),
         "query": query,
@@ -113,15 +112,6 @@ def catalog(request):
     return response
 
 
-# Окно импорта открывается из списка одного типа, поэтому вид ресурса в нём не выбирают.
-IMPORT_KIND = {
-    CatalogType.MODELS: Resource.Kind.TILE,
-    CatalogType.TEMPLATES: Resource.Kind.TILE,
-    CatalogType.MODULES: Resource.Kind.ELEMENT,
-    CatalogType.CUTTERS: Resource.Kind.CUTTER,
-}
-
-
 def _uploaded_stl(request):
     upload = request.FILES.get("stl")
     if upload is None:
@@ -149,10 +139,6 @@ def _warning_texts(check):
 def _import_details(request, check=None, error=None, name=None, cutter=None, cutter_title=None):
     """Часть формы импорта под выбором файла: итог проверки и поля ресурса."""
     post = request.POST
-    if name is not None and post.get("preset_template") == "1":
-        # Импорт открыт из заготовок: при первом показе полей шаблон уже отмечен.
-        post = post.copy()
-        post["is_template"] = "1"
     context = {"check": check, "error": error, "values": post}
     if check:
         context.update(
@@ -206,7 +192,6 @@ def _import_from_request(request, check, file_name, name, cutter=None, cutter_na
         tag_ids=post.getlist("tags"),
         technical_group_id=post.get("technical_group_id"),
         collection_ids=post.getlist("collections"),
-        is_template=post.get("is_template") == "1",
         allow_duplicate=post.get("allow_duplicate") == "1",
         cutter_check=cutter,
         cutter_name=cutter_name,
@@ -284,7 +269,6 @@ def _edit_fields(resource, post=None):
         "values": {
             "description": resource.description,
             "technical_group_id": str(resource.technical_group_id or ""),
-            "is_template": resource.is_template,
             "cutter_title": resource.cutter.name if resource.cutter else "",
             "cutter_description": resource.cutter.description if resource.cutter else "",
         },
@@ -330,7 +314,6 @@ def resource_detail(request, pk):
                     tag_ids=post.getlist("tags"),
                     technical_group_id=post.get("technical_group_id"),
                     collection_ids=post.getlist("collections"),
-                    is_template=post.get("is_template") == "1",
                     cutter_title=post.get("cutter_title"),
                     cutter_description=post.get("cutter_description", ""),
                 )

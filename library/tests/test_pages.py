@@ -31,7 +31,7 @@ class NavigationTests(TestCase):
     def test_section_tiles_show_counts(self):
         group = TechnicalGroup.objects.create(name="Стандарт")
         make_resource(name="Плита", technical_group=group)
-        make_resource(name="Основа", technical_group=group, is_template=True)
+        make_resource(name="Основа", kind=Resource.Kind.TEMPLATE)
         make_resource(name="Люк", kind=Resource.Kind.ELEMENT)
         make_resource(name="Вырез люка", kind=Resource.Kind.CUTTER)
         home = self.client.get(reverse("library:home"))
