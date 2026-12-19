@@ -1,8 +1,7 @@
 {% if not resources %}
 <div class="empty">
   {% if filtered %}
-  <p>Под поиск и фильтры не подходит ни один ресурс.</p>
-  <a class="button" href="{{ reset_url }}">Сбросить фильтры</a>
+  <p>По этому запросу ничего не найдено.</p>
   {% else %}
   <p>В разделе «{{ title }}» пока нет ресурсов.</p>
   <button type="button" class="primary with-icon" data-import-open>{% include "library/_icon.html" %}{% if chosen_type == "products" %}Создать изделие{% elif chosen_type == "components" %}Создать компонент{% else %}Импортировать STL{% endif %}</button>

@@ -48,12 +48,14 @@
       {% endif %}
       {% if record %}
       {% if kind == "group" %}
-      <div class="file divided"><h3 class="caption">Коллекции</h3></div>
-      {% for collection in linked_collections %}
-      {% include "library/_directory_link.html" with linked=collection route="library:admin_collections" %}
-      {% empty %}
-      <p class="muted">К группе пока не привязаны коллекции.</p>
-      {% endfor %}
+      <details class="file divided usage-section" open>
+        <summary><h3 class="caption">Коллекции</h3></summary>
+        {% for collection in linked_collections %}
+        {% include "library/_directory_link.html" with linked=collection route="library:admin_collections" %}
+        {% empty %}
+        <p class="muted">К группе пока не привязаны коллекции.</p>
+        {% endfor %}
+      </details>
       {% else %}
       <div class="file divided"><h3 class="caption">Использование</h3></div>
       <dl class="facts aligned">

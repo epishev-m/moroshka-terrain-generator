@@ -7,7 +7,7 @@
     <a class="module" href="{% url 'library:catalog' %}">
       <svg viewBox="0 0 48 48"><path d="M3 14 24 4 45 14 24 24Z M3 23 24 33 45 23 M3 32 24 42 45 32"/></svg>
       <h2>Каталог</h2>
-      <ul class="stats"><li>Изделий: {{ summary.products }}</li><li>Моделей: {{ summary.models }}</li><li>Компонентов: {{ summary.components }}</li></ul>
+      <ul class="stats"><li>Изделий: {{ summary.products }}</li><li>Моделей: {{ summary.models }}</li><li>Компонентов: {{ summary.components }}</li><li>Групп: {{ summary.groups }}</li><li>Коллекций: {{ summary.collections }}</li></ul>
       <span>Открыть →</span>
     </a>
     <article class="module">
@@ -15,12 +15,6 @@
       <h2>Конструктор</h2>
       <ul class="stats"><li>В разработке</li></ul>
     </article>
-    <a class="module" href="{% url 'library:admin_home' %}">
-      <svg viewBox="0 0 48 48"><path d="M4 10H15M23 10H44M4 24H29M37 24H44M4 38H10M18 38H44"/><circle cx="19" cy="10" r="4"/><circle cx="33" cy="24" r="4"/><circle cx="14" cy="38" r="4"/></svg>
-      <h2>Настройки</h2>
-      <ul class="stats"><li>Групп: {{ summary.groups }}</li><li>Коллекций: {{ summary.collections }}</li></ul>
-      <span>Открыть →</span>
-    </a>
   </div>
   </section>
 </main>

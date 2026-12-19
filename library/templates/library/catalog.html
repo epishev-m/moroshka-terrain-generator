@@ -2,7 +2,6 @@
 {% load static %}
 {% block title %}{% if resource %}{{ resource.name }}{% else %}{{ title }}{% endif %}{% endblock %}
 {% block head %}
-<script type="module" src="{% static 'library/filters.js' %}"></script>
 <script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
 {# Страницу обслуживает одно окно: карточка ресурса или импорт. Идентификаторы их полей не пересекаются. #}
 <script type="module" src="{% if resource %}{% static 'library/resource.js' %}{% else %}{% static 'library/import.js' %}{% endif %}"></script>
@@ -16,32 +15,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </div>
-    <form id="filters" class="filterbar" action="{{ page_url }}"
+    <form class="filterbar" action="{{ page_url }}"
           hx-get="{{ page_url }}" hx-target="#results" hx-push-url="true"
-          hx-trigger="change, input delay:300ms from:#query">
+          hx-trigger="submit, input delay:300ms from:#query">
       <input type="hidden" name="type" value="{{ chosen_type }}">
       <input type="search" id="query" name="q" value="{{ query }}" placeholder="Поиск по названию" aria-label="Поиск по названию">
-      {# Фильтр, который не может изменить выдачу, не прячется: он неактивен и стоит в конце строки. #}
-      <details class="drop{% if not product_filters %} off{% endif %}"{% if not product_filters %} title="Не применяется к выбранному типу"{% endif %}>
-        <summary{% if not product_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Группы {% include "library/_catalog_counts.html" with only="group" %}</summary>
-        <div class="list">
-          {% for group in groups %}
-          <label><input type="checkbox" name="group" value="{{ group.pk }}"{% if group.pk in chosen_groups %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ group.name }}</label>
-          {% empty %}<small>Групп пока нет.</small>
-          {% endfor %}
-        </div>
-      </details>
-      <details class="drop{% if not product_filters %} off{% endif %}"{% if not product_filters %} title="Не применяется к выбранному типу"{% endif %}>
-        <summary{% if not product_filters %} aria-disabled="true" tabindex="-1"{% endif %}>Коллекции {% include "library/_catalog_counts.html" with only="collection" %}</summary>
-        <div class="list">
-          {% for collection in collections %}
-          <label title="{{ collection.technical_group.name|default:"Без группы" }}"><input type="checkbox" name="collection" value="{{ collection.pk }}"{% if collection.pk in chosen_collections %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>{{ collection.name }}</label>
-          {% endfor %}
-          <label><input type="checkbox" name="collection" value="none"{% if without_collection %} checked{% endif %}{% if not product_filters %} disabled{% endif %}>Без коллекции</label>
-        </div>
-      </details>
-      <a class="button" href="{{ reset_url }}">Сбросить</a>
-      <noscript><button>Применить</button></noscript>
     </form>
     {% include "library/_catalog_summary.html" %}
     <div id="results">

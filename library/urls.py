@@ -22,7 +22,6 @@ urlpatterns = [
     path("library/models/<int:pk>/download/", views.model_download, name="model_download"),
     path("library/products/<int:pk>/", views.product_detail, name="product_detail"),
     path("library/components/<int:pk>/", views.component_detail, name="component_detail"),
-    path("admin/", views.admin_home, name="admin_home"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),
     path("admin/groups/", views.admin_groups, name="admin_groups"),
 ]

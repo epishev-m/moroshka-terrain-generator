@@ -93,6 +93,8 @@ class GroupAdminTests(AdminCase):
         services.create_collection("Поля", other.pk)
         page = self.get("view", group.pk)
         self.assertNotContains(page, "Использование")
+        self.assertContains(page, '<details class="file divided usage-section" open>')
+        self.assertContains(page, '<summary><h3 class="caption">Коллекции</h3></summary>', html=True)
         self.assertContains(page, "Пещеры")
         self.assertContains(page, "Скалы")
         self.assertContains(page, "<dt>Описание</dt>", count=1)
@@ -235,6 +237,7 @@ class DirectorySearchTests(TestCase):
         for route, record in (("admin_groups", group), ("admin_collections", collection)):
             url = reverse("library:" + route)
             response = self.client.get(url, {"q": "СЕВ"}, headers=HTMX)
+            self.assertNotContains(response, "Сбросить")
             self.assertContains(response, "Найдено 1")
             self.assertContains(response, record.name)
             self.assertContains(response, f"?mode=view&amp;id={record.pk}&amp;q=")

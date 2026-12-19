@@ -1,1 +1,0 @@
-{% for key, count in counts.items %}{% if oob or key == only %}<output id="count-{{ key }}"{% if oob %} hx-swap-oob="true"{% endif %}>{% if count %}{{ count }}{% endif %}</output>{% endif %}{% endfor %}

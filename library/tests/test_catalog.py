@@ -120,7 +120,6 @@ class CatalogPageTests(CatalogData):
             self.names(self.open(type="models")),
             ["Заготовка пола", "Люк, вырез", "Люк, деталь", "Пол, файл"],
         )
-        self.assertEqual(self.names(self.open(type="products", collection=["none"])), ["Гладкая плита"])
 
     def test_cards_link_to_typed_addresses_and_show_preview_of_the_model(self):
         products = self.open(type="products")
@@ -145,14 +144,13 @@ class CatalogPageTests(CatalogData):
         self.assertContains(components, f'<a href="{url}?type=components" class="on" aria-current="page">')
         self.assertContains(components, '<input type="hidden" name="type" value="components">')
 
-    def test_filters_come_from_address(self):
+    def test_search_comes_from_address(self):
         response = self.open(
             type="products",
             q="пли",
-            group=[self.standard.pk, self.compact.pk],
         )
-        self.assertEqual(self.names(response), ["Бронеплита"])
-        self.assertContains(response, "Найдено 1")
+        self.assertEqual(self.names(response), ["Бронеплита", "Гладкая плита"])
+        self.assertContains(response, "Найдено 2")
         components = self.open(type="components", q="кольцо")
         self.assertEqual(self.names(components), ["Кольцо с проушиной"])
 
@@ -187,37 +185,21 @@ class CatalogPageTests(CatalogData):
         found = self.client.get(picker, {"q": "нет совпадений"})
         self.assertContains(found, "не подходит ни одна модель")
 
-    def test_panel_lists_filters_and_marks_selection(self):
-        response = self.open(
-            type="products", group=[self.standard.pk], collection=["none", self.station.pk]
-        )
-        for text in ("Группы", "Катакомбы", "Без коллекции"):
-            self.assertContains(response, text)
-        self.assertContains(
-            response, f'name="group" value="{self.standard.pk}" checked', html=False
-        )
-        self.assertEqual(response.context["counts"], {"group": 1, "collection": 2})
+    def test_only_search_is_available_even_with_old_filter_urls(self):
+        for kind, count in (("products", 3), ("models", 4), ("components", 2)):
+            with self.subTest(kind):
+                response = self.open(type=kind, group=self.large.pk, collection="none")
+                self.assertEqual(len(self.names(response)), count)
+                self.assertContains(response, 'name="q"')
+                self.assertNotContains(response, 'name="group"')
+                self.assertNotContains(response, 'name="collection"')
+                self.assertNotContains(response, 'Сбросить')
 
-    def test_models_and_components_disable_and_ignore_product_filters(self):
-        expected = {
-            "models": ["Заготовка пола", "Люк, вырез", "Люк, деталь", "Пол, файл"],
-            "components": ["Кольцо с проушиной", "Ревизионный люк"],
-        }
-        for catalog_type, names in expected.items():
-            with self.subTest(catalog_type):
-                response = self.open(
-                    type=catalog_type, group=[self.large.pk], collection=["none", self.catacombs.pk]
-                )
-                self.assertEqual(self.names(response), names)
-                self.assertContains(response, 'name="collection" value="none" disabled')
-                self.assertContains(response, f'name="group" value="{self.large.pk}" disabled')
-                self.assertEqual(response.context["counts"], {"group": 0, "collection": 0})
-
-    def test_reset_keeps_type(self):
+    def test_empty_search_keeps_type(self):
         response = self.open(type="models", q="нет такого")
         self.assertEqual(self.names(response), [])
         self.assertContains(response, "Ничего не найдено")
-        self.assertContains(response, f'href="{reverse("library:catalog")}?type=models"')
+        self.assertContains(response, 'name="type" value="models"')
 
     def test_htmx_gets_results_with_counters(self):
         response = self.client.get(
@@ -238,4 +220,4 @@ class EmptyCatalogTests(TestCase):
         self.assertContains(response, "В разделе «Изделия» пока нет ресурсов.")
         self.assertNotContains(response, "Ничего не найдено")
         self.assertContains(response, "data-import-open", count=2)
-        self.assertContains(response, "Без коллекции")
+        self.assertNotContains(response, "Без коллекции")

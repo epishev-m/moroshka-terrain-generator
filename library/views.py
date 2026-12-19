@@ -8,7 +8,6 @@ from django.http import (
     Http404,
     HttpResponse,
     HttpResponseBadRequest,
-    QueryDict,
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -23,7 +22,6 @@ from .models import CatalogType, Collection, Component, Product, StlModel, Techn
 from .models import normalize_name
 from .services import DuplicateSTL, LibraryError, ModelSource
 
-NO_COLLECTION = "none"
 
 ADMIN_SECTIONS = [
     ("library:admin_groups", "Группы"),
@@ -42,10 +40,6 @@ def home(request):
     return render(request, "library/home.html", {"summary": services.library_summary()})
 
 
-def _ids(values):
-    return sorted({int(value) for value in values if value.isdecimal()})
-
-
 def _int(value):
     try:
         return int(value)
@@ -55,7 +49,7 @@ def _int(value):
 
 def _catalog_nav(chosen_type=""):
     """Пункт «Каталог» в меню и список типов под ним, общий для всех страниц каталога."""
-    return {"crumb": "Каталог", "types": CatalogType.choices, "chosen_type": chosen_type}
+    return {"crumb": "Каталог", "types": CatalogType.choices, "sections": ADMIN_SECTIONS, "chosen_type": chosen_type}
 
 
 def _list_url(catalog_type):
@@ -67,22 +61,9 @@ def _with_related(queryset, catalog_type):
     return queryset.select_related(*selected).prefetch_related(*prefetched)
 
 
-def _catalog_context(request, chosen_type, params):
-    """Список ресурсов одного типа с поиском и отметками фильтров из params."""
-    query = params.get("q", "").strip()
-    # Группы и коллекции относятся к изделиям: на других вкладках фильтры отключены.
-    product_filters = chosen_type == CatalogType.PRODUCTS
-    group_ids = _ids(params.getlist("group")) if product_filters else []
-    collection_ids = _ids(params.getlist("collection")) if product_filters else []
-    without_collection = product_filters and NO_COLLECTION in params.getlist("collection")
-
-    resources = services.find_resources(
-        chosen_type,
-        query=query,
-        technical_group_ids=group_ids,
-        collection_ids=collection_ids,
-        without_collection=without_collection,
-    )
+def _catalog_context(chosen_type, query=""):
+    query = query.strip()
+    resources = services.find_resources(chosen_type, query=query)
     return {
         **_catalog_nav(chosen_type),
         "title": CatalogType(chosen_type).label,
@@ -90,38 +71,21 @@ def _catalog_context(request, chosen_type, params):
         "reset_url": _list_url(chosen_type),
         "resources": _with_related(resources, chosen_type),
         "query": query,
-        "product_filters": product_filters,
-        "chosen_groups": set(group_ids),
-        "chosen_collections": set(collection_ids),
-        "without_collection": without_collection,
-        "counts": {
-            "group": len(group_ids),
-            "collection": len(collection_ids) + without_collection,
-        },
-        "filtered": bool(query or group_ids or collection_ids or without_collection),
-    }
-
-
-def _filter_lists():
-    return {
-        "groups": TechnicalGroup.objects.prefetch_related("collections"),
-        "collections": Collection.objects.select_related("technical_group"),
+        "filtered": bool(query),
     }
 
 
 def catalog(request):
-    """Без типа — страница с типами, как в настройках. С типом — список ресурсов.
+    """Без типа — разделы каталога. С типом — список ресурсов.
 
-    Состояние списка целиком лежит в адресе: тип, поиск и отметки фильтров.
+    Состояние списка целиком лежит в адресе: тип и поиск.
     """
     chosen_type = request.GET.get("type", "")
     if chosen_type not in CatalogType.values:
         context = {**_catalog_nav(), "summary": services.library_summary()}
         return render(request, "library/catalog_home.html", context)
-    context = _catalog_context(request, chosen_type, request.GET)
+    context = _catalog_context(chosen_type, request.GET.get("q", ""))
     htmx = request.headers.get("HX-Request") == "true"
-    if not htmx:
-        context.update(_filter_lists())
     template = "library/_catalog_update.html" if htmx else "library/catalog.html"
     response = render(request, template, context)
     # Один адрес отдаёт и страницу, и её часть для HTMX: кэш браузера должен их различать.
@@ -373,14 +337,12 @@ def _local_path(value):
 def _card(request, resource, shown, draft=None, **context):
     """Карточка ресурса — окно поверх списка его типа, устроенное как окно импорта."""
     context = {
-        # Под окном лежит список без фильтров: закрытие окна ведёт на него же.
-        **_catalog_context(request, resource.catalog_type, QueryDict()),
-        **_filter_lists(),
+        **_catalog_context(resource.catalog_type),
+        "collections": Collection.objects.select_related("technical_group"),
         "resource": resource,
         "back_url": _local_path(request.GET.get("back")),
         # Модель в окне просмотра: сама модель, модель изделия или деталь компонента.
         "shown": shown,
-        # Поля окна лежат отдельно: у фильтров списка свои отметки коллекций.
         "form": _edit_fields(resource, draft),
         **context,
     }
@@ -674,9 +636,8 @@ def _admin(request, title, body, load, actions=None):
         mode = "view"
         draft = request.POST if "name" in request.POST else None
     context = {
-        "sections": ADMIN_SECTIONS,
+        **_catalog_nav(),
         "title": title,
-        "crumb": "Настройки",
         "body": body,
         "query": query,
         "list_url": list_url,
@@ -695,15 +656,6 @@ def _admin(request, title, body, load, actions=None):
     if htmx and request.method == "POST":
         response["HX-Push-Url"] = "false" if error or unlink else list_url
     return response
-
-
-def admin_home(request):
-    context = {
-        "sections": ADMIN_SECTIONS,
-        "crumb": "Настройки",
-        "summary": services.library_summary(),
-    }
-    return render(request, "library/admin_home.html", context)
 
 
 def _with_cover(entries):

@@ -640,48 +640,9 @@ form.htmx-request #import-save { pointer-events: none; opacity: .6; }
 .filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 22px 0 16px; }
 .filterbar input[type=search] { flex: 1 1 100%; cursor: text; }
 .filterbar + .summary { margin-top: 0; }
-.drop { position: relative; }
-.drop summary {
-  list-style: none;
-  cursor: pointer;
-  padding: 11px 14px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
-  white-space: nowrap;
-}
-.drop summary::-webkit-details-marker { display: none; }
-.drop summary::after { content: "▾"; margin-left: 8px; color: var(--muted); }
-.drop summary:hover, .drop[open] summary { border-color: #6c9982; }
-.drop output { margin-left: 4px; padding: 1px 7px; border-radius: 9px; background: #22664e; color: white; font-size: 12px; }
-.drop output:empty { display: none; }
-.drop .list {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 6px);
-  left: 0;
-  width: max-content;
-  min-width: min(220px, 100vw - 32px);
-  max-width: min(360px, 100vw - 32px);
-  overflow-wrap: anywhere;
-  max-height: min(340px, 50vh);
-  overflow: auto;
-  padding: 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px var(--shadow);
-}
-.drop label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; min-height: 40px; }
 @media (max-width: 480px) {
   .filterbar input[type=search] { min-width: 0; font-size: 16px; }
-  .drop summary { padding-inline: 10px; }
 }
-.drop input { accent-color: #22664e; width: 17px; height: 17px; margin: 0; padding: 0; flex: none; }
-.drop small { display: block; margin: 8px 0 2px; }
-.drop.off { order: 1; opacity: .5; }
-.drop.off summary { pointer-events: none; }
-.filterbar > a.button, .filterbar > noscript { order: 2; }
 
 @media (max-width: 850px) {
   .shell, [data-nav=collapsed] .shell { display: block; }
