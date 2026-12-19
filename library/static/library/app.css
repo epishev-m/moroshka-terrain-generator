@@ -4,20 +4,20 @@
 
 :root {
   color-scheme: light;
-  --bg: #f7f8f5;
+  --bg: #e5e9e3;
   --text: #203730;
-  --muted: #61736b;
-  --surface: white;
-  --border: #dce1db;
+  --muted: #506159;
+  --surface: #f1f3ee;
+  --border: #c6cec5;
   --accent-text: #22664e;
-  --brand: #338461;
+  --brand: #2b7355;
   --soft: #cee8cc;
   --soft-text: #16382d;
   --shadow: #163a3014;
-  --art: #eaede8;
-  --art-dot: #d5d9d4;
-  --badge: #ffffffed;
-  --chip: #eff3ef;
+  --art: #dce2da;
+  --art-dot: #c6cfc5;
+  --badge: #f1f3eeed;
+  --chip: #e1e8e0;
   --alert: #fbe9e5;
   --alert-border: #e3b1a8;
   --alert-text: #6f241a;
