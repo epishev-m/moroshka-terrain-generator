@@ -228,7 +228,6 @@ class ImportPageTests(MediaCase):
         response = self.save(stl)
         card = self.client.get(response["HX-Redirect"])
         self.assertContains(card, "Поверхность не замкнута")
-        self.assertContains(card, "не подтверждают физическую посадку")
 
     def test_save_redirects_to_card_with_measured_size(self):
         response = self.save(box_stl(), name="Каменная кладка", is_template="1")
@@ -239,7 +238,7 @@ class ImportPageTests(MediaCase):
         self.assertContains(card, "Каменная кладка")
         self.assertContains(card, "49,8 × 49,8 × 5 мм")
         self.assertContains(card, "Без коллекции")
-        self.assertNotContains(card, "<input")
+        self.assertNotContains(card, "size_")
 
         templates = reverse("library:catalog") + "?type=templates"
         self.assertContains(card, f'href="{templates}" class="on"')

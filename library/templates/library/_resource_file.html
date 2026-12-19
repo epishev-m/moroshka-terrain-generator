@@ -1,0 +1,8 @@
+{# Строка «Файл» в карточке: текущий файл или выбранный на замену. Сервер присылает её заново после проверки нового файла. #}
+{% if file_error %}<p class="alert" role="alert" data-rejected>{{ file_error.message }} Ресурс не изменён.</p>{% endif %}
+<dl class="facts aligned joined">
+  <dt>Файл</dt>
+  <dd class="file-row">{{ file_name }}
+    <label for="resource-stl" class="file-button with-icon small" title="Выбрать другой файл" aria-label="Выбрать другой файл"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></label>
+  </dd>
+</dl>

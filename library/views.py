@@ -2,7 +2,13 @@ from pathlib import PurePath
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, Prefetch
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpResponse,
+    HttpResponseBadRequest,
+    QueryDict,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import patch_vary_headers
@@ -37,16 +43,8 @@ def _catalog_nav(chosen_type=""):
     return {"crumb": "Каталог", "types": CatalogType.choices, "chosen_type": chosen_type}
 
 
-def catalog(request):
-    """Без типа — страница с типами, как в настройках. С типом — список ресурсов.
-
-    Состояние списка целиком лежит в адресе: тип, поиск и отметки фильтров.
-    """
-    params = request.GET
-    chosen_type = params.get("type", "")
-    if chosen_type not in CatalogType.values:
-        context = {**_catalog_nav(), "summary": services.library_summary()}
-        return render(request, "library/catalog_home.html", context)
+def _catalog_context(request, chosen_type, params):
+    """Список ресурсов одного типа с поиском и отметками фильтров из params."""
     query = params.get("q", "").strip()
     group_ids = _ids(params.getlist("group"))
     tag_ids = _ids(params.getlist("tag"))
@@ -63,13 +61,14 @@ def catalog(request):
         without_collection=without_collection,
         tag_ids=tag_ids,
     )
-    context = {
+    page_url = reverse("library:catalog")
+    return {
         **_catalog_nav(chosen_type),
         "title": CatalogType(chosen_type).label,
-        "page_url": request.path,
+        "page_url": page_url,
         "import_kind": IMPORT_KIND[chosen_type],
         "preset_template": chosen_type == CatalogType.TEMPLATES,
-        "reset_url": f"{request.path}?type={chosen_type}",
+        "reset_url": f"{page_url}?type={chosen_type}",
         "resources": resources.select_related("technical_group").prefetch_related("tags"),
         "query": query,
         "tile_filters": tile_filters,
@@ -84,13 +83,29 @@ def catalog(request):
         },
         "filtered": bool(query or group_ids or tag_ids or collection_ids or without_collection),
     }
+
+
+def _filter_lists():
+    return {
+        "groups": TechnicalGroup.objects.prefetch_related("collections"),
+        "collections": Collection.objects.select_related("technical_group"),
+        "tag_groups": TagGroup.objects.prefetch_related("tags"),
+    }
+
+
+def catalog(request):
+    """Без типа — страница с типами, как в настройках. С типом — список ресурсов.
+
+    Состояние списка целиком лежит в адресе: тип, поиск и отметки фильтров.
+    """
+    chosen_type = request.GET.get("type", "")
+    if chosen_type not in CatalogType.values:
+        context = {**_catalog_nav(), "summary": services.library_summary()}
+        return render(request, "library/catalog_home.html", context)
+    context = _catalog_context(request, chosen_type, request.GET)
     htmx = request.headers.get("HX-Request") == "true"
     if not htmx:
-        context.update(
-            groups=TechnicalGroup.objects.all(),
-            collections=Collection.objects.select_related("technical_group"),
-            tag_groups=TagGroup.objects.prefetch_related("tags"),
-        )
+        context.update(_filter_lists())
     template = "library/_catalog_update.html" if htmx else "library/catalog.html"
     response = render(request, template, context)
     # Один адрес отдаёт и страницу, и её часть для HTMX: кэш браузера должен их различать.
@@ -271,6 +286,8 @@ def _edit_fields(resource, post=None):
             "description": resource.description,
             "technical_group_id": str(resource.technical_group_id or ""),
             "is_template": resource.is_template,
+            "cutter_title": resource.cutter.name if resource.cutter else "",
+            "cutter_description": resource.cutter.description if resource.cutter else "",
         },
         "chosen_tags": {str(tag.pk) for tag in resource.tags.all()},
         "chosen_collections": {str(collection.pk) for collection in resource.collections.all()},
@@ -278,7 +295,12 @@ def _edit_fields(resource, post=None):
 
 
 def resource_detail(request, pk):
-    """Карточка ресурса. Режим из адреса открывает форму правки или подтверждение удаления."""
+    """Карточка ресурса — окно поверх списка его типа, устроенное как окно импорта.
+
+    Свойства правятся прямо в окне. Новый файл, выбранный в окне, заменяет STL
+    тем же сохранением. Режим из адреса открывает подтверждение
+    удаления или выбор выреза.
+    """
     resources = Resource.objects.select_related("technical_group", "cutter").prefetch_related(
         "tags__group", "collections", "modules"
     )
@@ -288,7 +310,7 @@ def resource_detail(request, pk):
     if request.method == "POST":
         post = request.POST
         action = post.get("action")
-        if action not in ("update", "delete", "set_cutter", "remove_cutter"):
+        if action not in ("update", "delete", "set_cutter", "remove_cutter", "delete_cutter"):
             return HttpResponseBadRequest("Неизвестное действие.")
         try:
             if action == "delete":
@@ -298,90 +320,94 @@ def resource_detail(request, pk):
                 services.set_cutter(pk, post.get("cutter_id"))
             elif action == "remove_cutter":
                 services.remove_cutter(pk)
+            elif action == "delete_cutter":
+                services.delete_module_cutter(pk)
             else:
-                services.update_resource(
-                    pk,
+                properties = dict(
                     name=post.get("name"),
                     description=post.get("description", ""),
                     tag_ids=post.getlist("tags"),
                     technical_group_id=post.get("technical_group_id"),
                     collection_ids=post.getlist("collections"),
                     is_template=post.get("is_template") == "1",
+                    cutter_title=post.get("cutter_title"),
+                    cutter_description=post.get("cutter_description", ""),
                 )
+                upload = request.FILES.get("stl")
+                if upload:
+                    preview = request.FILES.get("preview")
+                    services.replace_stl(
+                        pk,
+                        services.check_stl(upload.read()),
+                        stl_name=upload.name,
+                        preview_png=preview.read() if preview else b"",
+                        properties=properties,
+                    )
+                else:
+                    services.update_resource(pk, **properties)
         except Resource.DoesNotExist:
             raise Http404("Ресурс не найден.") from None
         except LibraryError as failure:
             if action == "update":
-                mode, draft, error = "edit", post, failure
+                mode, draft, error = "", post, failure
             else:
-                mode, cutter_error = "set_cutter", failure
+                mode, cutter_error = ("set_cutter" if action == "set_cutter" else ""), failure
         else:
+            if post.get("then") == "close":
+                # Сохранение по вопросу при закрытии окна: дальше список, а не карточка.
+                saved_type = Resource.objects.get(pk=pk).catalog_type
+                return redirect(f"{reverse('library:catalog')}?type={saved_type}")
             return redirect("library:resource_detail", pk=pk)
     context = {
-        "resource": resource,
-        **_catalog_nav(resource.catalog_type),
+        # Под окном лежит список без фильтров: закрытие окна ведёт на него же.
+        **_catalog_context(request, resource.catalog_type, QueryDict()),
+        **_filter_lists(),
+        **_file_facts(request, resource),
+        # Поля окна лежат отдельно: у фильтров списка свои отметки тегов и коллекций.
+        "form": _edit_fields(resource, draft),
         "mode": mode,
         "error": error,
         "cutter_error": cutter_error,
     }
     if mode == "set_cutter":
         context["cutters"] = services.find_resources(catalog_type=CatalogType.CUTTERS)
-    if mode == "edit":
-        context.update(
-            _edit_fields(resource, draft),
-            tag_groups=TagGroup.objects.prefetch_related("tags"),
-            groups=TechnicalGroup.objects.prefetch_related("collections"),
-        )
-    return render(request, "library/resource.html", context)
+    return render(request, "library/catalog.html", context)
 
 
-def _replace_details(request, resource, check=None, error=None):
-    context = {"resource": resource, "check": check, "error": error}
+def _file_facts(request, resource, check=None, file_error=None):
+    """Данные файла для карточки: текущего или проверенного на замену."""
     if check:
-        context.update(
-            warnings=[geometry.warning_text(w.code, w.count) for w in check.report.warnings],
-            file_name=_shown_name(request, "stl"),
-            passed=geometry.passed_checks(check.report.warnings),
-            same_file=check.sha256 == resource.stl_sha256,
-            duplicates=[d for d in check.duplicates if d.pk != resource.pk],
-        )
-    return render(request, "library/_replace_details.html", context)
+        facts = {
+            "file_name": _shown_name(request, "stl"),
+            "size_mm": check.report.size_mm,
+            "triangle_count": check.report.triangle_count,
+            "passed": geometry.passed_checks(check.report.warnings),
+            "warnings": _warning_texts(check),
+            "same_file": check.sha256 == resource.stl_sha256,
+            "duplicates": [d for d in check.duplicates if d.pk != resource.pk],
+        }
+    else:
+        facts = {
+            "file_name": resource.stl_original_name,
+            "size_mm": (resource.size_x_mm, resource.size_y_mm, resource.size_z_mm),
+            "triangle_count": resource.geometry_report.get("triangle_count"),
+            "passed": resource.geometry_passed,
+            "warnings": resource.geometry_warnings,
+        }
+    return {"resource": resource, "check": check, "file_error": file_error, **facts}
 
 
 @require_POST
 def resource_replace_check(request, pk):
+    """Проверка файла, выбранного в карточке на замену. Ресурс не меняется."""
     resource = get_object_or_404(Resource, pk=pk)
+    check = error = None
     try:
         _, stl_bytes = _uploaded_stl(request)
         check = services.check_stl(stl_bytes)
-    except LibraryError as error:
-        return _replace_details(request, resource, error=error)
-    return _replace_details(request, resource, check)
-
-
-def resource_replace(request, pk):
-    """Замена STL устроена как импорт: проверка при выборе файла, сохранение через HTMX."""
-    resource = get_object_or_404(Resource, pk=pk)
-    if request.method != "POST":
-        context = {"resource": resource, **_catalog_nav(resource.catalog_type)}
-        return render(request, "library/replace.html", context)
-    try:
-        file_name, stl_bytes = _uploaded_stl(request)
-        check = services.check_stl(stl_bytes)
-    except LibraryError as error:
-        return _replace_details(request, resource, error=error)
-    preview = request.FILES.get("preview")
-    try:
-        services.replace_stl(
-            pk, check, stl_name=file_name, preview_png=preview.read() if preview else b""
-        )
-    except Resource.DoesNotExist:
-        raise Http404("Ресурс не найден.") from None
-    except LibraryError as error:
-        return _replace_details(request, resource, check, error)
-    response = HttpResponse()
-    response["HX-Redirect"] = reverse("library:resource_detail", args=[pk])
-    return response
+    except LibraryError as failure:
+        error = failure
+    return render(request, "library/_resource_file_check.html", _file_facts(request, resource, check, error))
 
 
 def resource_model(request, pk):

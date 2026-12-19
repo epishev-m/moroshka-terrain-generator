@@ -302,8 +302,14 @@ textarea {
   padding: 11px 14px;
   resize: vertical;
 }
-.danger { background: #a63d2f; color: white; border-color: transparent; }
-.danger:hover { border-color: transparent; background: #8c3226; }
+textarea.autosize { resize: none; overflow: hidden; }
+/* В блоке свойств нет ни полей, ни видимой кнопки: линия над пустым местом не нужна. */
+.window .panel.divided:not(:has(> :not([hidden]))) { display: none; }
+/* Удаление — приглушённый красный из палитры предупреждений, а не сплошная яркая заливка. */
+.danger { background: var(--alert); color: var(--alert-text); border-color: var(--alert-border); }
+.danger:hover { border-color: var(--alert-text); }
+a.button.danger, .actions a.button.danger { background: var(--alert); color: var(--alert-text); border-color: var(--alert-border); }
+a.button.danger:hover { border-color: var(--alert-text); }
 .link { text-decoration: underline; }
 .alert {
   margin: 22px 0 0;
@@ -350,9 +356,11 @@ a.button.primary { background: #22664e; border-color: transparent; }
 .icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .with-icon, a.button.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; height: 42px; padding: 0 14px; line-height: 1; white-space: nowrap; }
 .with-icon svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
-a.button.with-icon.small { height: 30px; padding: 0 9px; gap: 6px; border-radius: 7px; }
+a.button.with-icon.small, button.with-icon.small { height: 30px; padding: 0 9px; gap: 6px; border-radius: 7px; }
 .tags li > * { vertical-align: middle; }
 .actions a.button:hover { text-decoration: none; }
+.actions a.button:not(.primary, .danger) { color: inherit; }
+.window div:has(> .actions:last-child) + .file.divided { margin-top: 16px; }
 .with-icon.small svg { width: 15px; height: 15px; stroke-width: 2.2; }
 .actions.inline { display: flex; gap: 6px; margin: 6px 0 0; }
 button:disabled { opacity: .5; cursor: default; }
@@ -457,6 +465,9 @@ a.card { display: block; }
 form.alert { margin: 0 0 16px; }
 form.alert p { margin: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0 0 16px; }
+/* Соседние таблицы одного блока: колонка названий общей ширины. */
+.facts.aligned { grid-template-columns: 11.5em 1fr; }
+.facts.joined { margin-bottom: 8px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 /* Строки с полями ввода: подпись стоит в колонке названий, как у остальных строк. */
@@ -538,7 +549,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .side .panel.stage { position: static; }
 #import-details:empty { display: none; }
 
-/* Окно импорта поверх каталога */
+/* Окно импорта и окно карточки ресурса поверх каталога */
 .window {
   width: min(760px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
@@ -552,13 +563,17 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .window::backdrop { background: #0009; }
 .window .row h2 { margin: 0 auto 0 0; font-size: 22px; min-width: 0; overflow-wrap: anywhere; }
 .window.small { width: min(520px, calc(100vw - 32px)); }
+.window.confirm > p { margin: 14px 0 0; }
+.window.confirm > form.toolbar { overflow: visible; padding-top: 16px; }
+.window.confirm > div.toolbar { margin-top: 16px; }
 /* Рамка в окне одна — у самого окна. Панели внутри без своих рамок, кроме просмотра. */
 .window .panel:not(.stage) { border: 0; border-radius: 0; background: none; }
 .window .side > .panel:not(.stage) { padding: 0; }
 .window .edit label:last-child { margin-bottom: 0; }
 /* Модель, вырез и свойства ресурса — три блока окна импорта, между ними линия. */
-#import-cutter-field, .window #import-details:not(:empty) { border-top: 1px solid var(--border); padding-top: 16px; }
-#import-cutter-field { margin-top: 4px; }
+#import-cutter-field, .window #import-details:not(:empty), .window .panel.divided, .window .file.divided { border-top: 1px solid var(--border); padding-top: 16px; }
+.window .side > .panel.divided { padding-top: 16px; }
+#import-cutter-field, .window .file.divided { margin-top: 4px; }
 .edit label small { display: block; margin-top: 6px; }
 /* Заголовок окна с кнопкой закрытия стоит на месте, прокручивается только форма. */
 .window[open] { display: flex; flex-direction: column; overflow: hidden; }
@@ -579,7 +594,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .htmx-indicator { display: none; }
 .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: block; }
 /* Пока сохранение идёт, повторное нажатие не отправляет форму второй раз. */
-form.htmx-request #import-save { pointer-events: none; opacity: .6; }
+form.htmx-request #import-save, form.htmx-request #resource-save { pointer-events: none; opacity: .6; }
 .viewer-status { margin: 8px 0 14px; font-size: 13px; }
 .viewer-status[hidden] + * { margin-top: 14px; }
 .stage p { margin: 0; padding: 12px 16px; font-size: 13px; border-top: 1px solid var(--border); }

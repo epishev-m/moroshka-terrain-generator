@@ -1,8 +1,7 @@
 import { createViewer, parseSTL, renderPreview } from "./viewer.js";
 import { syncCollections } from "./tile-fields.js";
 
-// Скрипт обслуживает окно импорта в каталоге и страницу замены STL. На странице
-// замены нет вида ресурса, полей ресурса и выбора нескольких файлов.
+// Скрипт обслуживает окно импорта в каталоге.
 
 const kind = document.getElementById("import-kind");
 const fileInput = document.getElementById("import-stl");
@@ -16,7 +15,6 @@ const cutterField = document.getElementById("import-cutter-field");
 const status = document.getElementById("import-viewer-status");
 const container = document.getElementById("import-viewer");
 const viewer = createViewer(container);
-const HINT = "Модель центрируется только в кадре, файл не меняется.";
 
 let previewReady = false;
 let cutterPreviewReady = false;
@@ -232,7 +230,7 @@ fileInput.addEventListener("change", async () => {
   setPreview(null);
   // В окне импорта окна просмотра нет, пока файл не выбран. Показать его
   // нужно до модели: в скрытом окне кадр считается по нулевому размеру.
-  if (!container.dataset.model) container.closest(".stage").hidden = files.length === 0;
+  container.closest(".stage").hidden = files.length === 0;
   show(null);
   status.textContent = "";
   report?.replaceChildren();
@@ -248,7 +246,6 @@ fileInput.addEventListener("change", async () => {
     const geometry = parseSTL(await file.arrayBuffer());
     if (current !== generation) return;
     show(geometry);
-    if (container.dataset.model) status.textContent = `Показан новый файл. ${HINT}`;
     const blob = await renderPreview(geometry);
     if (current === generation) setPreview(blob);
   } catch (error) {
@@ -271,21 +268,4 @@ if (dialog) {
   document.getElementById("import-close").addEventListener("click", () => dialog.close());
   // С якорем приходит ссылка «Импортируйте вырез» из карточки модуля.
   if (location.hash === "#import") dialog.showModal();
-}
-
-// На странице замены до выбора файла в окне видна текущая модель ресурса.
-if (container.dataset.model) {
-  try {
-    const response = await fetch(container.dataset.model);
-    if (!response.ok) throw new Error(response.statusText);
-    const geometry = parseSTL(await response.arrayBuffer());
-    if (generation === 0) {
-      show(geometry);
-      status.textContent = `Показан текущий файл. Новый появится здесь после выбора. ${HINT}`;
-    } else {
-      geometry.dispose();
-    }
-  } catch (error) {
-    if (generation === 0) status.textContent = "Браузер не смог показать текущую модель. Новая появится здесь после выбора файла.";
-  }
 }

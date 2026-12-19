@@ -1,9 +1,11 @@
 {% extends "library/base.html" %}
 {% load static %}
+{% block title %}{% if resource %}{{ resource.name }}{% else %}{{ title }}{% endif %}{% endblock %}
 {% block head %}
 <script type="module" src="{% static 'library/filters.js' %}"></script>
 <script type="importmap">{"imports": {"three": "{% static 'library/three/three.module.min.js' %}"}}</script>
-<script type="module" src="{% static 'library/import.js' %}"></script>
+{# Страницу обслуживает одно окно: карточка ресурса или импорт. Идентификаторы их полей не пересекаются. #}
+<script type="module" src="{% if resource %}{% static 'library/resource.js' %}{% else %}{% static 'library/import.js' %}{% endif %}"></script>
 {% endblock %}
 {% block body %}
 <main class="workspace">
@@ -59,7 +61,10 @@
     <div id="results">
       {% include "library/_catalog_results.html" %}
     </div>
-    {# Вид ресурса задаёт открытый тип каталога. Идентификаторы полей общие со страницей замены: обе формы обслуживает import.js. #}
+    {% if resource %}
+    {% include "library/_resource_window.html" with name=form.name values=form.values chosen_tags=form.chosen_tags chosen_collections=form.chosen_collections %}
+    {% else %}
+    {# Вид ресурса задаёт открытый тип каталога. #}
     <dialog id="import-dialog" class="window" aria-labelledby="import-title">
       <div class="row">
         <h2 id="import-title">{% if preset_template %}Новый шаблон{% elif import_kind == "element" %}Новый модуль{% elif import_kind == "cutter" %}Новый вырез{% else %}Новая модель{% endif %}</h2>
@@ -106,6 +111,7 @@
         <div id="import-details" class="panel"></div>
       </form>
     </dialog>
+    {% endif %}
   </section>
 </main>
 {% endblock %}

@@ -238,15 +238,16 @@ class CutterPageTests(CutterCase):
 
         card = self.card(module)
         model_url = reverse("library:resource_model", args=[cutter.pk])
-        self.assertContains(card, f'id="cutter-viewer" data-model="{model_url}?v={cutter.stl_sha256[:12]}"')
+        self.assertContains(card, f'data-model="{model_url}?v={cutter.stl_sha256[:12]}">Вырез</button>')
         self.assertContains(card, f'href="{reverse("library:resource_detail", args=[cutter.pk])}"')
         self.assertContains(card, "frame_cutter.stl")
         self.assertContains(card, "51,8 × 51,8 × 3,95 мм")
 
         cutter_card = self.card(cutter)
-        self.assertContains(cutter_card, "Вырез: Рамка — вырез")
+        self.assertContains(cutter_card, '<h2 id="resource-title">Вырез</h2>')
+        self.assertContains(cutter_card, 'value="Рамка — вырез"')
         self.assertContains(cutter_card, f'href="{reverse("library:resource_detail", args=[module.pk])}"')
-        self.assertNotContains(cutter_card, "cutter-viewer")
+        self.assertNotContains(cutter_card, "viewer-tabs")
         listing = self.client.get(reverse("library:catalog"), {"type": "cutters"})
         self.assertEqual(list(listing.context["resources"]), [cutter])
         self.assertContains(listing, 'name="group" value="', count=0)
@@ -286,7 +287,7 @@ class CutterPageTests(CutterCase):
         module = self.make(cutter=None)
         self.assertContains(self.card(module), "Привязать вырез")
         self.assertContains(self.card(module, mode="set_cutter"), "?type=cutters#import")
-        self.assertNotContains(self.card(module), "cutter-viewer")
+        self.assertNotContains(self.card(module), "viewer-tabs")
 
         first, second = self.make_cutter(), self.make_cutter(CUTTER, "Большой вырез")
         choice = self.card(module, mode="set_cutter")
@@ -320,6 +321,43 @@ class CutterPageTests(CutterCase):
             self.post_card(module.cutter, "delete"), f"{reverse('library:catalog')}?type=cutters"
         )
         self.assertEqual(Resource.objects.get(), module)
+
+    def test_module_card_edits_cutter_name_and_description(self):
+        module = self.make()
+        card = self.card(module)
+        self.assertContains(card, 'name="cutter_title" id="resource-cutter-title" required maxlength="200" value="Рамка — вырез"')
+
+        fields = dict(name="Рамка", cutter_title="Вырез рамки", cutter_description="Под рамку 2 дюйма")
+        self.post_card(module, "update", **fields)
+        cutter = Resource.objects.get(kind=Resource.Kind.CUTTER)
+        self.assertEqual((cutter.name, cutter.description), ("Вырез рамки", "Под рамку 2 дюйма"))
+
+        rejected = self.post_card(module, "update", name="Новая рамка", cutter_title=" ")
+        self.assertContains(rejected, 'value="Новая рамка"')
+        module.refresh_from_db()
+        cutter.refresh_from_db()
+        self.assertEqual((module.name, cutter.name), ("Рамка", "Вырез рамки"))
+
+    def test_card_deletes_cutter_after_confirmation(self):
+        module = self.make()
+        cutter = module.cutter
+        other = self.make(cutter=None, name="Вторая рамка", allow_duplicate=True)
+        services.set_cutter(other.pk, cutter.pk)
+
+        self.assertContains(self.card(module), "?mode=delete_cutter#cutter")
+        confirm = self.card(module, mode="delete_cutter")
+        self.assertContains(confirm, "Удалить вырез «Рамка — вырез» из библиотеки?")
+        self.assertContains(confirm, "«Вторая рамка»")
+        self.assertTrue(Resource.objects.filter(pk=cutter.pk).exists())
+
+        url = reverse("library:resource_detail", args=[module.pk])
+        self.assertRedirects(self.post_card(module, "delete_cutter"), url)
+        self.assertFalse(Resource.objects.filter(pk=cutter.pk).exists())
+        for resource in (module, other):
+            resource.refresh_from_db()
+            self.assertIsNone(resource.cutter)
+        self.assertNotIn(f"{cutter.stl_sha256}.stl", self.stored_files())
+        self.assertContains(self.post_card(module, "delete_cutter"), "У модуля нет выреза. Ресурс не изменён.")
 
     def test_other_kinds_have_no_cutter_panel(self):
         group = services.create_technical_group("Стандарт")

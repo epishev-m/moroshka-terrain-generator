@@ -222,3 +222,11 @@ class Resource(NamedModel):
     @property
     def geometry_warnings(self):
         return [geometry.warning_text(**w) for w in self.geometry_report.get("warnings", [])]
+
+    @property
+    def geometry_passed(self):
+        # Без отчёта проверок не было: называть их пройденными нельзя.
+        if "warnings" not in self.geometry_report:
+            return []
+        failed = [geometry.GeometryWarning(**w) for w in self.geometry_report["warnings"]]
+        return geometry.passed_checks(failed)

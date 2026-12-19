@@ -12,7 +12,6 @@ urlpatterns = [
     path("library/import/batch/", views.resource_import_batch, name="resource_import_batch"),
     path("library/import/item/", views.resource_import_item, name="resource_import_item"),
     path("library/<int:pk>/", views.resource_detail, name="resource_detail"),
-    path("library/<int:pk>/replace/", views.resource_replace, name="resource_replace"),
     path("library/<int:pk>/replace/check/", views.resource_replace_check, name="resource_replace_check"),
     path("library/<int:pk>/model.stl", views.resource_model, name="resource_model"),
     path("library/<int:pk>/preview.png", views.resource_preview, name="resource_preview"),

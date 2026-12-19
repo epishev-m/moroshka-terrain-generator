@@ -360,8 +360,13 @@ def update_resource(
     technical_group_id=None,
     collection_ids=(),
     is_template=False,
+    cutter_title=None,
+    cutter_description="",
 ):
     """Изменить свойства ресурса без повторного импорта.
+
+    cutter_title — правка названия и описания выреза из карточки его модуля.
+    Вырез общий: правку увидят все его модули.
 
     Группу плитки можно сменить, только если до правки плитка не входила
     ни в одну коллекцию. Снять коллекции и сменить группу одной правкой нельзя.
@@ -386,20 +391,30 @@ def update_resource(
     resource.tags.set(tags)
     if resource.is_tile:
         resource.collections.set(collections)
+    if cutter_title is not None and resource.cutter_id:
+        cutter = _locked(Resource, resource.cutter_id)
+        cutter.name = _clean_name(cutter_title)
+        cutter.description = cutter_description.strip()
+        cutter.save()
     return resource
 
 
-def replace_stl(resource_id, check, *, stl_name, preview_png):
+def replace_stl(resource_id, check, *, stl_name, preview_png, properties=None):
     """Заменить STL ресурса проверенным файлом.
 
     Идентификатор, свойства и связи сохраняются, производные данные и превью
     обновляются. Прежние файлы удаляются только после успешной записи в базу.
+    properties — правка свойств тем же сохранением карточки, аргументы
+    update_resource: принимается либо всё, либо ничего.
     """
     _require_preview(preview_png)
     saved_files = []
     try:
         with transaction.atomic():
-            resource = _locked(Resource, resource_id)
+            if properties is None:
+                resource = _locked(Resource, resource_id)
+            else:
+                resource = update_resource(resource_id, **properties)
             old_files = _own_files(resource)
             _attach_stl(resource, check, stl_name, preview_png, saved_files)
             resource.save()
@@ -468,6 +483,23 @@ def delete_resource(resource_id):
         resource = _locked(Resource, resource_id)
         files = _own_files(resource)
         resource.delete()
+    _delete_files(files)
+
+
+def delete_module_cutter(module_id):
+    """Отвязать вырез от модуля и удалить его из библиотеки.
+
+    Остальные модули этого выреза тоже остаются без выреза.
+    """
+    with transaction.atomic():
+        module = _locked(Resource, module_id)
+        if module.cutter_id is None:
+            raise LibraryError("У модуля нет выреза.")
+        cutter = _locked(Resource, module.cutter_id)
+        files = _own_files(cutter)
+        module.cutter = None
+        module.save()
+        cutter.delete()
     _delete_files(files)
 
 
