@@ -14,22 +14,32 @@
 #wires { position: absolute; overflow: visible; width: 1px; height: 1px; }
 #wires path { fill: none; stroke: var(--brand); stroke-width: 3; cursor: pointer; pointer-events: stroke; }
 #wires path.draft { pointer-events: none; }
+#wires path.param { stroke: var(--muted); stroke-dasharray: 6 4; }
 #wires path:hover { stroke: #d3694f; stroke-width: 6; }
 #board .zoom { position: absolute; right: 20px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 9px; box-shadow: 0 4px 16px var(--shadow); }
 #board .zoom button { padding: 8px 12px; }
 
-.node { position: absolute; width: 248px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px var(--shadow); cursor: default; font-size: 13px; }
+.node { position: absolute; width: 260px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px var(--shadow); cursor: default; font: 13px/1.4 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
 .node.start { width: 172px; background: #1a4939; color: white; border-color: transparent; }
-.node .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: move; font-size: 15px; font-weight: 650; }
+.node .head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 10px; cursor: move; font-size: 14px; font-weight: 650; }
 .node .head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node .head button { padding: 4px 6px; background: transparent; border-color: transparent; color: inherit; }
+.node .head button { padding: 1px 5px; background: transparent; border-color: transparent; color: inherit; }
 .node .head button:hover { background: #87b89055; }
-.node .pad { padding: 10px 13px; }
+.node .pad { padding: 6px 10px; }
 .node .pad:empty { display: none; }
-.node summary { padding: 6px 0; font-weight: 550; cursor: pointer; }
-.node .port { position: absolute; top: 23px; z-index: 1; width: 15px; height: 15px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; outline: 1px solid var(--brand); background: var(--brand); transform: translateY(-50%); cursor: crosshair; }
-.node .port.out { right: -8px; }
-.node .port.in { left: -8px; }
+.node summary { padding: 3px 0; font-weight: 550; cursor: pointer; }
+.node .port { position: absolute; top: 15px; z-index: 1; width: 13px; height: 13px; padding: 0; border: 2px solid var(--brand); border-radius: 50%; background: var(--surface); transform: translateY(-50%); cursor: crosshair; }
+.node .port.out { right: -7px; }
+.node .port.in { left: -7px; }
+.node .port.linked { background: var(--brand); }
+/* Порт поля позиционируется относительно ноды, а не прокручиваемой .pad, чтобы стоять на краю ноды и не обрезаться.
+   Без top он остаётся на высоте поля: flex-контейнер центрирует его по вертикали. */
+.node .field > .port { top: auto; width: 11px; height: 11px; border-color: var(--muted); border-radius: 3px; transform: none; }
+.node .field > .port.param { left: -6px; }
+.node .field > .port.param-out { right: -6px; left: auto; }
+.node .field > .port.linked { border-color: var(--brand); background: var(--brand); }
+.node .field:not(:hover) > .port:not(.linked, .match) { visibility: hidden; }
+.node .pick.linked { padding: 3px 6px; color: var(--muted); }
 .node .port:hover, .connecting .port.match { box-shadow: 0 0 0 5px #88c78177; }
 
 #flow-menu { position: fixed; z-index: 10; width: 235px; max-height: 85vh; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 50px #102f2733; }
@@ -37,27 +47,43 @@
 #flow-menu button:hover { background: var(--soft); color: var(--soft-text); }
 #flow-toast { position: fixed; bottom: 22px; left: 50%; z-index: 15; transform: translateX(-50%); padding: 12px 20px; border-radius: 10px; background: #193c34; color: white; pointer-events: none; }
 
-.node .pad .art { height: 125px; margin: -10px -13px 10px; border-block: 1px solid var(--border); }
-.node .art canvas { display: block; width: 100%; height: 100%; }
+.node .pad .art { position: relative; width: 100%; height: auto; aspect-ratio: 2 / 1; margin: 0 0 6px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.node .art canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .node .art.failed canvas { display: none; }
 .node .art.failed::after { content: "Не удалось загрузить модель"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--alert-text); }
-.node .pad p { margin: 0 0 8px; }
-.node .field { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.node .field button { flex: 1; min-width: 0; padding: 6px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node .vector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
-.node .vector label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-.node .vector input { width: 100%; min-width: 0; padding: 5px 6px; cursor: text; }
+.node .pad p { margin: 0 0 4px; }
+/* Поле растянуто до краёв ноды, чтобы наведение на него доходило до портов на краю. */
+.node .field { display: flex; align-items: center; gap: 4px; margin-inline: -10px; padding-inline: 10px; }
+.node .field[hidden] { display: none; }
+.node .field > span { flex: 0 0 68px; color: var(--muted); font-size: 12px; letter-spacing: .01em; }
+.node .field > span::after { content: ":"; }
+.node .field > :not(span, .xyz, .port) { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; font-weight: 400; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .field > :not(span, .xyz, .port):hover { border-color: var(--border); }
+.node .field > :not(span, .xyz, .port):focus, .node .field > .pick:focus-within { border-color: var(--brand); outline: none; }
+.node .field input { cursor: text; }
+.node .pick { display: flex; align-items: center; }
+.node .field .pick button { flex: none; padding: 0; border: 0; background: transparent; color: inherit; font-weight: inherit; outline: none; }
+.node .field .pick button:first-child { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .pick [data-pick-clear] { visibility: hidden; margin-left: 6px; color: var(--muted); font-size: 15px; line-height: 1.2; }
+.node .pick:hover [data-pick-clear], .node .pick:focus-within [data-pick-clear] { visibility: visible; }
+.node .pick [data-pick-clear]:hover { color: var(--alert-text); }
+.node:has(.pad) { display: flex; flex-direction: column; }
+.node .pad { flex: 1 1 auto; min-height: 0; overflow: hidden auto; }
+.node .xyz { flex: 1; min-width: 0; display: flex; gap: 4px; }
+.node .xyz label { display: flex; align-items: center; padding: 3px 4px; border: 1px solid transparent; border-radius: 8px; cursor: text; }
+.node .xyz label:hover { border-color: var(--border); }
+.node .xyz label:focus-within { border-color: var(--brand); }
+.node .xyz i { margin-right: 4px; color: var(--muted); font-size: 11px; font-style: normal; font-weight: 400; }
+.node .xyz input { field-sizing: content; min-width: 1ch; max-width: 9ch; padding: 0; border: 0; background: transparent; color: inherit; font-weight: inherit; outline: none; }
+.node .grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 55%, var(--border) 55% 65%, transparent 65% 75%, var(--border) 75% 85%, transparent 85%); border-bottom-right-radius: 13px; }
 
-.node footer { padding: 8px 13px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.node footer { padding: 5px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .node footer.actual { color: var(--brand); }
 .node footer.error, .node footer.blocked, .node .report.warn { color: var(--alert-text); }
 .node footer.running { animation: node-running 1s ease-in-out infinite alternate; }
 @keyframes node-running { to { opacity: .45; } }
 .node .art small { position: absolute; left: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 11px; }
 .node .art[data-kind="preview"] canvas { opacity: .6; }
-.node .field[hidden] { display: none; }
-.node .field select { flex: 1; min-width: 0; padding: 6px 7px; }
-.node .field input { flex: 1; min-width: 0; padding: 6px 7px; cursor: text; }
 .node .publish { width: 100%; margin-top: 6px; }
 .node .check { display: flex; align-items: center; gap: 6px; margin: 4px 0; cursor: pointer; }
 .node .collections { display: flex; flex-direction: column; margin-bottom: 4px; }

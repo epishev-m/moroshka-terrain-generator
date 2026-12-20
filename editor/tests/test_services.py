@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.test import TestCase
 
 from editor import services
@@ -121,7 +123,7 @@ class GraphTests(TestCase):
 class NodeDisplayTests(TestCase):
     def test_collapsed_state_and_block_lists_are_stored_and_returned(self):
         flow = services.create_flow("Пол")
-        shown = node("a", "result", "s") | {"collapsed": True, "hidden": ["rot"], "open": ["pos", "scale"]}
+        shown = node("a", "result", "s") | {"collapsed": True, "hidden": ["rot"], "open": ["pos", "scale"], "width": 360, "height": 420}
         plain = node("b", "result", "s") | {"collapsed": False, "hidden": [], "open": []}
         sent = graph(start(), shown, plain, node("old", "result"))
         services.save_graph(flow.pk, sent)
@@ -142,6 +144,10 @@ class NodeDisplayTests(TestCase):
             "блок не строка": {"hidden": [3]},
             "пустое имя блока": {"open": [""]},
             "блок повторяется": {"hidden": ["pos", "pos"]},
+            "ширина не число": {"width": "300"},
+            "ширина не больше нуля": {"width": 0},
+            "высота не число": {"height": True},
+            "высота не больше нуля": {"height": -5},
         }
         for label, display in cases.items():
             with self.subTest(label):
@@ -386,3 +392,118 @@ class InstanceTests(TestCase):
         self.assertEqual(
             set(services.catalog_models(sent)), {str(m.pk) for m in (plate, hatch.model, opening, circle)}
         )
+
+
+
+def linked(item, **links):
+    """Строка — выход ноды, пара (нода, параметр) — выход параметра."""
+    written = {key: {"node": v} if isinstance(v, str) else {"node": v[0], "param": v[1]} for key, v in links.items()}
+    return item | {"links": written}
+
+
+class ParameterLinkTests(TestCase):
+    def test_model_parameters_fed_from_any_output_are_stored_and_returned(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            start("t", "Вырез"),
+            model("p", "t", model_id=7),
+            linked(model("a", "s"), model_id="p"),
+            linked(component("b", "a", component_id=3, cut="model"), cut_model_id="p"),
+            linked(model("c", "b"), model_id="b2"),
+            component("b2", "s", component_id=3),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_broken_parameter_links_are_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "связи не словарь": [linked(model("a"), model_id="m") | {"links": ["m"]}],
+            "от старта": [linked(model("a"), model_id="s")],
+            "вырез от старта": [linked(component("b", component_id=3, cut="model"), cut_model_id="s")],
+            "чужой параметр": [linked(model("a"), position="m")],
+            "вырез у модели": [linked(model("a"), cut_model_id="m")],
+            "у результата": [linked(node("r", "result"), model_id="m")],
+            "нет ноды": [linked(model("a"), model_id="x")],
+            "от результата": [node("r", "result", "s"), linked(model("a"), model_id="r")],
+            "модель каталога при связи": [linked(model("a", model_id=7), model_id="m")],
+            "вырез не в режиме модели": [linked(component("b"), cut_model_id="m")],
+            "вырез каталога при связи": [linked(component("b", cut="model", cut_model_id=7), cut_model_id="m")],
+            "пустой вырез без связи": [component("b", cut="model")],
+            "цикл через параметр": [linked(model("a", "s"), model_id="b"), model("b", "a")],
+            "связь на себя": [linked(model("a", "s"), model_id="a")],
+        }
+        for label, nodes in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), model("m", "s", model_id=7), *nodes))
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
+
+    def test_link_is_allowed_by_data_of_the_output_not_by_node_type(self):
+        flow = services.create_flow("Пол")
+        future = {"input": None, "output": services.MODEL_DATA}
+        other = {"input": None, "output": "текстура"}
+        with mock.patch.dict(services.NODE_TYPES, {"future": future, "other": other}):
+            services.save_graph(flow.pk, graph(start(), node("f", "future"), linked(model("a", "s"), model_id="f")))
+            with self.assertRaisesMessage(LibraryError, "Выход ноды отдаёт не те данные"):
+                services.save_graph(flow.pk, graph(start(), node("o", "other"), linked(model("a", "s"), model_id="o")))
+            with self.assertRaisesMessage(LibraryError, "Выход ноды отдаёт не те данные"):
+                services.save_graph(flow.pk, graph(node("o", "other"), node("r", "result", "o")))
+
+    def test_parameter_output_feeds_parameter_of_another_node(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            model("p", "s", model_id=7),
+            linked(model("a", "p"), model_id=("p", "model_id")),
+            linked(component("b", "a", component_id=3, cut="model"), cut_model_id=("a", "model_id")),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_broken_parameter_output_links_are_rejected(self):
+        flow = services.create_flow("Пол")
+        cases = {
+            "у параметра нет выхода": [model("m", "s"), linked(model("a"), model_id=("m", "position"))],
+            "у результата нет параметров": [node("r", "result", "s"), linked(model("a"), model_id=("r", "model_id"))],
+            "лишнее поле": [model("m", "s"), linked(model("a"), model_id="m") | {"links": {"model_id": {"node": "m", "x": 1}}}],
+            "параметр на себя": [linked(model("a", "s"), model_id=("a", "model_id"))],
+            "кольцо параметров": [
+                linked(model("a", "s"), model_id=("b", "model_id")),
+                linked(model("b", "s"), model_id=("a", "model_id")),
+            ],
+        }
+        for label, nodes in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), *nodes))
+
+    def test_parameter_output_does_not_depend_on_the_working_copy_of_its_node(self):
+        flow = services.create_flow("Пол")
+        sent = graph(start(), model("p", "s", model_id=7), linked(component("b", "p", component_id=3, cut="model"), cut_model_id=("p", "model_id")))
+        services.save_graph(flow.pk, sent)
+        within_chain = graph(start(), model("p", "b", model_id=7), linked(component("b", "s", component_id=3, cut="model"), cut_model_id=("p", "model_id")))
+        services.save_graph(flow.pk, within_chain)
+
+    def test_links_are_resolved_to_catalog_value_or_node_output(self):
+        resolved = services.resolve_links(
+            graph(
+                start(),
+                model("p", "s", model_id=7),
+                linked(model("a", "p"), model_id=("p", "model_id")),
+                linked(model("b", "a"), model_id=("a", "model_id")),
+                linked(model("c", "b"), model_id="p"),
+                linked(model("d", "c"), model_id=("c", "model_id")),
+                component("k", "s", component_id=3),
+                linked(model("e", "s"), model_id=("k", "cut_model_id")),
+            )
+        )
+        by_id = {item["id"]: item for item in resolved["nodes"]}
+        self.assertEqual((by_id["b"]["params"]["model_id"], by_id["b"]["links"]), (7, {}))
+        self.assertEqual(by_id["d"]["links"], {"model_id": "p"})
+        self.assertEqual((by_id["e"]["params"]["model_id"], by_id["e"]["links"]), (None, {}))

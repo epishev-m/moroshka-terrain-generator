@@ -21,7 +21,7 @@ from library.services import LibraryError
 
 from . import results
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START, NoBase, resolve_instance
+from .services import COMPONENT, CUT_NONE, MODEL, RESULT, START, NoBase, dependencies, resolve_instance, resolve_links
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +53,9 @@ class Operation:
     reads: Callable = lambda params: []
     # Параметры, от которых зависит результат. Положение ноды на холсте сюда не входит.
     settings: Callable = lambda params: None
-    # run(working, params, read) возвращает байты STL или None для пустой копии.
-    run: Callable = lambda working, params, read: working
+    # run(working, params, read, linked) возвращает байты STL или None для пустой копии.
+    # linked — рабочие копии связанных параметров по имени параметра.
+    run: Callable = lambda working, params, read, linked: working
     # Сверка ссылок ноды с каталогом: бросает CalculationError. Нода без выбора ошибкой каталога не считается.
     check: Callable = lambda params: None
     reports: bool = False
@@ -64,10 +65,19 @@ def _vector(values):
     return [float(value) for value in values]
 
 
-def _run_model(working, params, read):
-    if params["model_id"] is None:
+LINKED_EMPTY = "Связанная нода не дала модели: её рабочая копия пуста."
+
+
+def _run_model(working, params, read, linked):
+    if "model_id" in linked:
+        if linked["model_id"] is None:
+            raise CalculationError(LINKED_EMPTY)
+        model = linked["model_id"]
+    elif params["model_id"] is None:
         raise CalculationError("Выберите модель из каталога.")
-    return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
+    else:
+        model = read(params["model_id"])
+    return geometry.place_model(working, model, params["position"], params["rotation"])
 
 
 def _check_model(params):
@@ -97,19 +107,23 @@ def _check_component(params):
         _instance(params)
 
 
-def _run_component(working, params, read):
+def _run_component(working, params, read, linked):
     instance = _instance(params)
+    if "cut_model_id" in linked:
+        cutter = linked["cut_model_id"]
+    else:
+        cutter = read(instance.cutter.pk) if instance.cutter else None
     return geometry.place_component(
         working,
         read(instance.base.pk),
-        read(instance.cutter.pk) if instance.cutter else None,
+        cutter,
         params["position"],
         params["rotation"],
     )
 
 
 OPERATIONS = {
-    START: Operation(run=lambda working, params, read: None),
+    START: Operation(run=lambda working, params, read, linked: None),
     RESULT: Operation(reports=True),
     MODEL: Operation(
         reads=lambda params: [params["model_id"]],
@@ -132,25 +146,53 @@ OPERATIONS = {
 }
 
 
-def _ordered(graph, targets=None):
-    """Ноды, достижимые от стартов, входная нода раньше зависимой. targets — идентификаторы стартов."""
+def _local(node):
+    """Параметры, по которым нода обращается к каталогу. Связанный вырез каталог не читает."""
+    if "cut_model_id" in node.get("links", {}):
+        return node["params"] | {"cut": CUT_NONE}
+    return node["params"]
+
+
+def _chains(graph, starts):
     children = {}
     for node in graph["nodes"]:
         children.setdefault(node.get("input"), []).append(node)
-    order = [
-        node
-        for node in graph["nodes"]
-        if node["type"] == START and (targets is None or node["id"] in targets)
-    ]
-    for node in order:
-        order.extend(children.get(node["id"], []))
+    found = list(starts)
+    for node in found:
+        found.extend(children.get(node["id"], []))
+    return {node["id"] for node in found}
+
+
+def _ordered(graph, targets=None):
+    """Ноды, достижимые от стартов, после всех нод, от которых зависят. targets — идентификаторы стартов.
+
+    Ветки targets тянут за собой ноды других веток, связанные с ними через параметры.
+    """
+    by_id = {node["id"]: node for node in graph["nodes"]}
+    starts = [node for node in graph["nodes"] if node["type"] == START]
+    reachable = _chains(graph, starts)
+    wanted = reachable if targets is None else _chains(graph, [n for n in starts if n["id"] in targets])
+    order, seen = [], set()
+
+    def visit(node_id):
+        if node_id in seen or node_id not in reachable:
+            return
+        seen.add(node_id)
+        for source in dependencies(by_id[node_id]):
+            visit(source)
+        order.append(by_id[node_id])
+
+    for node in graph["nodes"]:
+        if node["id"] in wanted:
+            visit(node["id"])
     return order
 
 
 def node_keys(graph):
     """Ключи кэша нод по текущим хешам каталога. У ноды вне цепочки старта ключа нет."""
+    graph = resolve_links(graph)
     order = _ordered(graph)
-    ids = {model_id for node in order for model_id in OPERATIONS[node["type"]].reads(node["params"])}
+    ids = {model_id for node in order for model_id in OPERATIONS[node["type"]].reads(_local(node))}
     hashes = dict(StlModel.objects.filter(pk__in=ids - {None}).values_list("pk", "stl_sha256"))
     keys = {}
     for node in order:
@@ -160,7 +202,8 @@ def node_keys(graph):
             node["type"],
             operation.settings(node["params"]),
             keys.get(node.get("input")),
-            [hashes.get(model_id) for model_id in operation.reads(node["params"])],
+            [hashes.get(model_id) for model_id in operation.reads(_local(node))],
+            [[key, keys.get(source)] for key, source in sorted(node.get("links", {}).items())],
         ]
         keys[node["id"]] = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
     return keys
@@ -179,7 +222,7 @@ def _cached(key):
     return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and results.exists(key)
 
 
-def _compute(node, key, source_output):
+def _compute(node, key, source_output, linked):
     """Выполнить операцию ноды. Возвращает ключ файла рабочей копии и отчёт проверки."""
     operation = OPERATIONS[node["type"]]
     if operation.reports:
@@ -187,7 +230,8 @@ def _compute(node, key, source_output):
         return source_output, geometry.analyze(working).to_dict() if working else {}
     if _cached(key):
         return key, {}
-    result = operation.run(results.read(source_output), node["params"], _read_model)
+    copies = {name: results.read(output) for name, output in linked.items()}
+    result = operation.run(results.read(source_output), _local(node), _read_model, copies)
     if result is None:
         return "", {}
     results.store(key, result)
@@ -203,7 +247,7 @@ def _is_actual(state, key):
 
 def calculate(flow_id, targets=None):
     """Рассчитать ветки стартов targets, без targets — все старты. Актуальные ноды пропускаются."""
-    graph = Flow.objects.get(pk=flow_id).graph
+    graph = resolve_links(Flow.objects.get(pk=flow_id).graph)
     order = _ordered(graph, targets)
     keys = node_keys(graph)
     stored = {state.node_id: state for state in NodeState.objects.filter(flow_id=flow_id)}
@@ -223,15 +267,17 @@ def calculate(flow_id, targets=None):
     for node in pending:
         key = keys[node["id"]]
         source = node.get("input")
+        links = node.get("links", {})
         fields = {"state": NodeState.DONE}
         # Файл и ссылка на него пишутся порознь: между ними его не должна удалить очистка другого флоу.
-        held = (key, outputs.get(source, ""))
+        held = (key, outputs.get(source, ""), *(outputs.get(linked, "") for linked in links.values()))
         with results.holding(*held):
-            if source is not None and source not in outputs:
+            if any(dependency not in outputs for dependency in dependencies(node)):
                 fields["state"] = NodeState.BLOCKED
             else:
                 try:
-                    fields["output"], fields["report"] = _compute(node, key, outputs.get(source, ""))
+                    linked = {name: outputs[linked] for name, linked in links.items()}
+                    fields["output"], fields["report"] = _compute(node, key, outputs.get(source, ""), linked)
                     outputs[node["id"]] = fields["output"]
                 except (CalculationError, geometry.OperationError, geometry.GeometryError) as error:
                     fields.update(state=NodeState.ERROR, error=str(error))
@@ -254,23 +300,27 @@ def _catalog_errors(graph):
     errors = {}
     for node in graph["nodes"]:
         try:
-            OPERATIONS[node["type"]].check(node["params"])
+            OPERATIONS[node["type"]].check(_local(node))
         except CalculationError as error:
             errors[node["id"]] = error
     return errors
 
 
 def _after(graph, sources):
-    """Ноды, у которых выше по цепочке есть нода из sources."""
-    inputs = {node["id"]: node.get("input") for node in graph["nodes"]}
-    found = set()
-    for node_id in inputs:
-        source = inputs[node_id]
-        while source is not None and source not in sources:
-            source = inputs.get(source)
-        if source is not None:
-            found.add(node_id)
-    return found
+    """Ноды, которые через вход или связи параметров зависят от ноды из sources."""
+    by_id = {node["id"]: node for node in graph["nodes"]}
+    memo = {}
+
+    def depends(node_id):
+        if node_id not in memo:
+            memo[node_id] = False
+            memo[node_id] = any(
+                source in sources or depends(source) for source in dependencies(by_id[node_id]) if source in by_id
+            )
+        return memo[node_id]
+
+    return {node_id for node_id in by_id if depends(node_id)}
+
 
 
 def _shown(flow_id, state, key, error=None, halted=False):
@@ -305,8 +355,9 @@ def node_states(flow):
     """
     keys = node_keys(flow.graph)
     stored = {state.node_id: state for state in flow.node_states.all()}
-    errors = _catalog_errors(flow.graph)
-    halted = _after(flow.graph, errors)
+    graph = resolve_links(flow.graph)
+    errors = _catalog_errors(graph)
+    halted = _after(graph, errors)
     return {
         node["id"]: _shown(
             flow.pk, stored.get(node["id"]), keys.get(node["id"]), errors.get(node["id"]), node["id"] in halted

@@ -17,6 +17,7 @@ from library.tests.test_import import PNG, MediaCase, box_stl, problem_stl, stor
 
 from .test_services import component as component_node
 from .test_services import graph, node, start
+from .test_services import linked as services_linked
 
 
 def model_node(node_id, source, model, position=(0, 0, 0), rotation=(0, 0, 0)):
@@ -251,7 +252,7 @@ class CalculateTests(CalculationCase):
         jobs[-1]()
 
 
-class ComponentCalculationTests(CalculationCase):
+class ComponentCase(CalculationCase):
     def setUp(self):
         super().setUp()
         self.floor = self.import_model(box_stl((20, 20, 10)), name="Пол")
@@ -272,6 +273,8 @@ class ComponentCalculationTests(CalculationCase):
         self.assertIsNone(calculation.result_bytes(self.flow.pk, "c"))
         return self.states()["c"]["error"]
 
+
+class ComponentCalculationTests(ComponentCase):
     def test_cutout_is_subtracted_and_base_is_united(self):
         self.save_chain()
         self.run_all()
@@ -372,6 +375,74 @@ class ComponentCalculationTests(CalculationCase):
         for model in models:
             model.refresh_from_db()
         self.assertEqual([stored(model) for model in models], before)
+
+
+class ParameterLinkCalculationTests(ComponentCase):
+    def test_model_parameter_takes_working_copy_of_linked_node(self):
+        self.save(
+            start(),
+            start("t", "Деталь"),
+            model_node("p", "t", self.part),
+            model_node("q", "p", self.part, (4, 0, 0)),
+            services_linked(model_node("a", "s", None, (0, 0, 100)), model_id="q"),
+            node("r", "result", "a"),
+        )
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-1, -1, 90), (5, 1, 110)], atol=1e-4)
+
+    def test_cutout_parameter_takes_working_copy_of_linked_node(self):
+        slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
+        self.save(
+            start(),
+            start("t", "Паз"),
+            model_node("p", "t", slot),
+            model_node("a", "s", self.floor),
+            services_linked(self.instance(cut="model"), cut_model_id="p"),
+            node("r", "result", "c"),
+        )
+        self.run_all()
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 160 + 80, places=2)
+
+    def test_running_one_start_calculates_linked_nodes_of_other_start(self):
+        self.save(
+            start(),
+            start("t", "Деталь"),
+            model_node("p", "t", self.part),
+            services_linked(model_node("a", "s", None), model_id="p"),
+        )
+        calculation.calculate(self.flow.pk, {"s"})
+        self.assertEqual(self.kinds(), {"s": "actual", "t": "actual", "p": "actual", "a": "actual"})
+
+    def test_parameter_output_gives_catalog_model_or_what_came_to_parameter(self):
+        self.save(
+            start(),
+            start("t", "Деталь"),
+            model_node("p", "t", self.part, (4, 0, 0)),
+            services_linked(model_node("a", "s", None, (0, 0, 100)), model_id=("p", "model_id")),
+            services_linked(model_node("b", "s", None, (0, 0, 50)), model_id="p"),
+            services_linked(model_node("c", "a", None, (0, 0, -100)), model_id=("b", "model_id")),
+            node("r", "result", "a"),
+            node("q", "result", "c"),
+        )
+        self.run_all()
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-1, -1, 90), (1, 1, 110)], atol=1e-4)
+        np.testing.assert_allclose(self.result_mesh("q").bounds, [(-1, -1, -110), (5, 1, 110)], atol=1e-4)
+
+    def test_error_in_linked_node_blocks_node(self):
+        self.save(
+            start(),
+            model_node("p", "s", None),
+            services_linked(model_node("b", "s", None), model_id="p"),
+        )
+        self.run_all()
+        self.assertEqual(self.kinds()["b"], "blocked")
+
+    def test_change_in_linked_chain_makes_node_stale(self):
+        self.save(start(), start("t"), model_node("p", "t", self.part), services_linked(model_node("a", "s", None), model_id="p"))
+        self.run_all()
+        self.save(start(), start("t"), model_node("p", "t", self.part, (1, 0, 0)), services_linked(model_node("a", "s", None), model_id="p"))
+        self.assertEqual(self.kinds()["a"], "stale")
 
 
 class CalculationPageTests(CalculationCase):

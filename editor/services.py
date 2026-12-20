@@ -35,12 +35,25 @@ class NoBase(LibraryError):
         super().__init__("Нет основы.")
         self.component = component
 
+# Вид данных на портах. Связь допустима, когда выход отдаёт то, что принимает вход или параметр,
+# поэтому новая нода с выходом MODEL_DATA сразу годится для любого параметра «Модель».
+MODEL_DATA = "model"
+# Начало цепочки: пустая рабочая копия, а не модель.
+START_DATA = "start"
+CHAIN = (START_DATA, MODEL_DATA)
+
+# Данные, которые нода принимает на вход, и данные, которые отдаёт с выхода. None — порта нет.
 NODE_TYPES = {
-    START: {"input": False, "output": True},
-    RESULT: {"input": True, "output": False},
-    MODEL: {"input": True, "output": True},
-    COMPONENT: {"input": True, "output": True},
+    START: {"input": None, "output": START_DATA},
+    RESULT: {"input": CHAIN, "output": None},
+    MODEL: {"input": CHAIN, "output": MODEL_DATA},
+    COMPONENT: {"input": CHAIN, "output": MODEL_DATA},
 }
+
+# Параметры, которые можно завести связью, и данные, которые они принимают.
+# Параметр со входом отдаёт с выхода своё значение: модель каталога или то, что пришло на вход.
+PARAM_LINKS = {MODEL: {"model_id": (MODEL_DATA,)}, COMPONENT: {"cut_model_id": (MODEL_DATA,)}}
+PARAM_OUTPUT = MODEL_DATA
 
 
 def _new_graph():
@@ -92,18 +105,33 @@ def _check_model(params):
     _check_placement(params)
 
 
-def _check_cut(params):
+# Связанный вырез берёт модель со связи, поэтому своей ссылки на каталог у него нет.
+def _check_cut(params, linked=False):
     cut = params.get("cut")
     model_id = params.get("cut_model_id")
     known = isinstance(cut, str) and cut in CUT_MODES
-    if not known or not _is_reference(model_id) or (model_id is None) == (cut == CUT_MODEL):
+    chosen = model_id is not None or linked
+    if not known or not _is_reference(model_id) or chosen != (cut == CUT_MODEL) or (linked and model_id is not None):
         raise LibraryError("Режим выреза записан неверно.")
 
 
-def _check_instance(params):
+def _check_instance(params, linked=False):
     if "component_id" not in params or not _is_reference(params["component_id"]):
         raise LibraryError("Ссылка ноды на компонент записана неверно.")
-    _check_cut(params)
+    _check_cut(params, linked)
+
+
+# Связь параметра: {"node": id} — выход ноды, {"node": id, "param": имя} — выход параметра этой ноды.
+def _is_link(link):
+    named = isinstance(link, dict) and isinstance(link.get("node"), str) and set(link) <= {"node", "param"}
+    return named and isinstance(link.get("param", ""), str)
+
+
+def _check_param_links(node):
+    links = node.get("links", {})
+    allowed = PARAM_LINKS.get(node["type"], {})
+    if not isinstance(links, dict) or not all(key in allowed and _is_link(link) for key, link in links.items()):
+        raise LibraryError("Связи параметров ноды записаны неверно.")
 
 
 def _check_result(params):
@@ -134,6 +162,10 @@ def _check_display(node):
         named = isinstance(blocks, list) and all(isinstance(block, str) and block for block in blocks)
         if not named or len(set(blocks)) != len(blocks):
             raise LibraryError("Блоки ноды записаны неверно.")
+    for key in ("width", "height"):
+        size = node.get(key)
+        if size is not None and (not _is_number(size) or size <= 0):
+            raise LibraryError("Размер ноды записан неверно.")
 
 
 def _check_node(node):
@@ -158,8 +190,11 @@ def _check_node(node):
         _check_result(params)
     if node["type"] == MODEL:
         _check_model(params)
+    _check_param_links(node)
+    if node["type"] == MODEL and "model_id" in node.get("links", {}) and params["model_id"] is not None:
+        raise LibraryError("Связанная модель не ссылается на каталог.")
     if node["type"] == COMPONENT:
-        _check_instance(params)
+        _check_instance(params, "cut_model_id" in node.get("links", {}))
         _check_placement(params)
 
 
@@ -183,10 +218,106 @@ def _check_links(nodes):
         source = node.get("input")
         if source is None:
             continue
-        if not NODE_TYPES[node["type"]]["input"]:
+        if NODE_TYPES[node["type"]]["input"] is None:
             raise LibraryError("У «Старта» нет входа.")
-        if not NODE_TYPES[by_id[source]["type"]]["output"]:
-            raise LibraryError("У «Результата» нет выхода.")
+        _check_data(by_id[source], NODE_TYPES[node["type"]]["input"])
+    for node in nodes:
+        for key, link in node.get("links", {}).items():
+            source = by_id.get(link["node"])
+            if source is None:
+                raise LibraryError("Связь параметра ведёт от ноды, которой нет в графе.")
+            accepted = PARAM_LINKS[node["type"]][key]
+            if "param" not in link:
+                _check_data(source, accepted)
+            elif link["param"] not in PARAM_LINKS.get(source["type"], {}):
+                raise LibraryError("У параметра, от которого ведёт связь, нет выхода.")
+            elif PARAM_OUTPUT not in accepted:
+                raise LibraryError("Выход ноды отдаёт не те данные, что принимает вход.")
+    _check_acyclic(by_id)
+
+
+def _check_data(source, accepted):
+    given = NODE_TYPES[source["type"]]["output"]
+    if given is None:
+        raise LibraryError("У «Результата» нет выхода.")
+    if given not in accepted:
+        raise LibraryError("Выход ноды отдаёт не те данные, что принимает вход.")
+
+
+def _value_sources(by_id, node_id, key):
+    """Вершины, от которых зависит значение параметра: нода для выхода ноды, (нода, параметр) для выхода параметра."""
+    link = by_id[node_id].get("links", {}).get(key)
+    if link is None:
+        return []
+    return [(link["node"], link["param"]) if "param" in link else link["node"]]
+
+
+def _check_acyclic(by_id):
+    done, path = set(), set()
+
+    def visit(vertex):
+        if vertex in done:
+            return
+        if vertex in path:
+            raise LibraryError("Связи образуют цикл.")
+        path.add(vertex)
+        if isinstance(vertex, tuple):
+            following = _value_sources(by_id, *vertex)
+        else:
+            node = by_id[vertex]
+            following = [node["input"]] if node.get("input") is not None else []
+            for key in node.get("links", {}):
+                following += _value_sources(by_id, vertex, key)
+        for other in following:
+            visit(other)
+        path.discard(vertex)
+        done.add(vertex)
+
+    for node_id in by_id:
+        visit(node_id)
+
+
+def resolve_links(graph):
+    """Граф, где каждая связь параметра доведена до источника значения.
+
+    Значение из каталога записывается в параметр, а связь снимается. Связь с выходом ноды
+    остаётся как {параметр: id ноды}. Граф должен пройти check_graph; уже разрешённый граф не меняется.
+    """
+    by_id = {node["id"]: node for node in graph["nodes"]}
+
+    def origin(node, key):
+        link = node.get("links", {}).get(key)
+        if link is None:
+            if node["type"] == COMPONENT and node["params"]["cut"] != CUT_MODEL:
+                return None, None
+            return None, node["params"][key]
+        if isinstance(link, str):
+            return link, None
+        if "param" not in link:
+            return link["node"], None
+        return origin(by_id[link["node"]], link["param"])
+
+    nodes = []
+    for node in graph["nodes"]:
+        links = node.get("links")
+        if not links:
+            nodes.append(node)
+            continue
+        params, resolved = dict(node["params"]), {}
+        for key in links:
+            source, value = origin(node, key)
+            if source is not None:
+                resolved[key] = source
+            else:
+                params[key] = value
+        nodes.append({**node, "params": params, "links": resolved})
+    return {**graph, "nodes": nodes}
+
+
+def dependencies(node):
+    """Ноды, чьи рабочие копии нужны ноде. Связи параметров должны быть разрешены resolve_links."""
+    links = list(node.get("links", {}).values())
+    return ([node["input"]] if node.get("input") is not None else []) + links
 
 
 def check_graph(graph):
@@ -263,6 +394,8 @@ def resolve_instance(params):
     if params["cut"] == CUT_FROM_COMPONENT:
         cutter = component.cutter
     elif params["cut"] == CUT_MODEL:
+        if params["cut_model_id"] is None:
+            raise LibraryError("Выберите модель выреза.")
         cutter = StlModel.objects.filter(pk=params["cut_model_id"]).first()
         if cutter is None:
             raise LibraryError("Модель выреза удалена из каталога. Выберите заново.")

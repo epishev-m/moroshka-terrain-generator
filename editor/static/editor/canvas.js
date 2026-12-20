@@ -12,22 +12,31 @@ const menu = document.getElementById("flow-menu");
 const toastBox = document.getElementById("flow-toast");
 const saveState = document.getElementById("save-state");
 
-const PORT_Y = 23;
+const PORT_Y = 15;
 const SAVE_DELAY = 400;
 const RETRY_DELAY = 3000;
 const HISTORY_LIMIT = 60;
 const COPY_GAP = 55;
+const MIN_WIDTH = 150;
+const MAX_WIDTH = 640;
+const MIN_HEIGHT = 120;
 
 const PLACEMENT_BLOCKS = [
-  { key: "pos", title: "Положение, мм", body: (node) => vector(node, "position") },
-  { key: "rot", title: "Поворот, °", body: (node) => vector(node, "rotation") },
+  { key: "pos", title: "Положение", row: true, body: (node) => vector(node, "position") },
+  { key: "rot", title: "Поворот", row: true, body: (node) => vector(node, "rotation") },
 ];
+
+// Вид данных на портах, как в editor/services.py: связь подбирается по данным, а не по типу ноды.
+const MODEL_DATA = "model";
+// Начало цепочки: пустая рабочая копия, а не модель.
+const START_DATA = "start";
+const CHAIN = [START_DATA, MODEL_DATA];
 
 const TYPES = {
   start: {
     title: "Старт",
-    input: false,
-    output: true,
+    input: null,
+    output: START_DATA,
     params: () => ({ name: "Старт" }),
     label: (node) => node.params.name,
     actions: (node) => [["Переименовать", () => renameStart(node)]],
@@ -35,8 +44,8 @@ const TYPES = {
   },
   result: {
     title: "Результат",
-    input: true,
-    output: false,
+    input: CHAIN,
+    output: null,
     params: () => ({}),
     folds: true,
     body: (node) => thumb(node) + reportNote(node) + resultBody(node),
@@ -44,9 +53,10 @@ const TYPES = {
   },
   model: {
     title: "Модель",
-    input: true,
-    output: true,
+    input: CHAIN,
+    output: MODEL_DATA,
     params: () => ({ model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
+    links: { model_id: [MODEL_DATA] },
     folds: true,
     parts: (node) => modelParts(node),
     body: (node) => modelBody(node),
@@ -55,9 +65,10 @@ const TYPES = {
   },
   component: {
     title: "Компонент",
-    input: true,
-    output: true,
+    input: CHAIN,
+    output: MODEL_DATA,
     params: () => ({ component_id: null, cut: "component", cut_model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
+    links: { cut_model_id: [MODEL_DATA] },
     folds: true,
     parts: (node) => componentParts(node),
     ghost: (node) => componentGhost(node),
@@ -152,7 +163,11 @@ addEventListener("pagehide", () => {
 
 function downstream(node) {
   const ids = new Set([node.id]);
-  for (const id of ids) for (const child of graph.nodes) if (child.input === id) ids.add(child.id);
+  for (const id of ids) {
+    for (const child of graph.nodes) {
+      if (child.input === id || Object.values(child.links ?? {}).some((link) => link.node === id)) ids.add(child.id);
+    }
+  }
   return ids;
 }
 
@@ -175,7 +190,13 @@ let calculated = {};
 // Всё, от чего зависит геометрия ноды: по отличию от снимка нода устаревает сразу, до ответа сервера.
 function signature(node) {
   const steps = [];
-  for (let step = node; step; step = find(step.input)) steps.push(TYPES[step.type].parts ? [step.type, step.params] : step.type);
+  for (let step = node; step; step = find(step.input)) {
+    const links = Object.keys(step.links ?? {}).map((key) => {
+      const found = origin(step, key);
+      return [key, found.node ? signature(found.node) : found.model];
+    });
+    steps.push([TYPES[step.type].parts ? [step.type, step.params] : step.type, links]);
+  }
   return JSON.stringify(steps);
 }
 
@@ -202,7 +223,7 @@ function thumb(node) {
   if (!resultParts(node).length) return "";
   const exact = status(node).state === "actual";
   const title = exact ? "Рассчитанная геометрия" : "Предварительный вид";
-  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas>${exact ? "" : "<small>Предварительный вид</small>"}<button type="button" data-act="view" title="Открыть просмотр" aria-label="Открыть просмотр">⛶</button></div>`;
+  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas><button type="button" data-act="view" title="Открыть просмотр" aria-label="Открыть просмотр">⛶</button></div>`;
 }
 
 function stepSide(node, last) {
@@ -219,8 +240,14 @@ function viewStep({ id }) {
   });
 }
 
-function drawThumbs() {
-  for (const canvas of nodesLayer.querySelectorAll(".art canvas")) draw(canvas, resultParts(owner(canvas)));
+function drawThumbs(scope = nodesLayer) {
+  for (const canvas of scope.querySelectorAll(".art canvas")) {
+    // Буфер повторяет размер на экране, иначе при смене ширины ноды картинка растягивается.
+    const width = Math.round(canvas.clientWidth * 2);
+    const height = Math.round(canvas.clientHeight * 2);
+    if (width && height && (canvas.width !== width || canvas.height !== height)) Object.assign(canvas, { width, height });
+    draw(canvas, resultParts(owner(canvas)));
+  }
 }
 
 function reportNote(node) {
@@ -444,22 +471,77 @@ async function publish(nodeId, separate, existing) {
 function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
     (axis, i) =>
-      `<label>${axis}<input type="number" step="any" data-set="${key}.${i}" value="${node.params[key][i]}"></label>`,
+      `<label><i>${axis}</i><input type="text" inputmode="decimal" data-set="${key}.${i}" value="${node.params[key][i]}"></label>`,
   );
-  return `<div class="vector">${inputs.join("")}</div>`;
+  return `<div class="xyz">${inputs.join("")}</div>`;
 }
 
 function modelParts(node) {
+  if (linkedSource(node, "model_id")) return linkedParts(node, "model_id");
   const model = catalog.models[node.params.model_id];
   return model ? [{ url: model.url, matrix: placement(node.params.position, node.params.rotation) }] : [];
+}
+
+// Связь параметра: { node } — выход ноды, { node, param } — выход параметра этой ноды.
+// Выход параметра отдаёт значение параметра: модель каталога или то, что пришло на его вход.
+function linkedSource(node, key) {
+  return find(node.links?.[key]?.node) ?? null;
+}
+
+// Откуда параметр в итоге берёт модель: { node } — рабочая копия ноды, { model } — модель каталога или null.
+function origin(node, key) {
+  const link = node.links?.[key];
+  const source = link && find(link.node);
+  if (source) return link.param ? origin(source, link.param) : { node: source };
+  if (node.type === "component" && node.params.cut !== "model") return { model: null };
+  return { model: node.params[key] };
+}
+
+function linkedParts(node, key, extra = {}) {
+  const found = origin(node, key);
+  const model = catalog.models[found.model];
+  const parts = found.node ? stepSide(found.node, false).parts : model ? [{ url: model.url, matrix: ORIGIN }] : [];
+  return parts.map((part) => ({ ...part, ...extra, matrix: placement(node.params.position, node.params.rotation).multiply(part.matrix) }));
+}
+
+function link(source, target, key, param) {
+  if (downstream(target).has(source.id)) return toast("Циклическая связь");
+  if (key === "cut_model_id" && target.params.component_id === null) return toast("Сначала выберите компонент");
+  target.links = { ...target.links, [key]: param ? { node: source.id, param } : { node: source.id } };
+  target.params[key] = null;
+  if (key === "cut_model_id") target.params.cut = "model";
+  changed();
+}
+
+function unlink(node, key) {
+  delete node.links[key];
+  if (!Object.keys(node.links).length) delete node.links;
+  if (key === "cut_model_id") node.params.cut = "component";
+}
+
+function paramPort(node, key) {
+  const title = linkedSource(node, key) ? "Отключить связь" : "Завести модель с выхода другой ноды";
+  const into = `<button type="button" class="port param${linkedSource(node, key) ? " linked" : ""}" data-param="${key}" data-data="${TYPES[node.type].links[key].join(" ")}" title="${title}" aria-label="${title}"></button>`;
+  const given = graph.nodes.some((other) => Object.values(other.links ?? {}).some((link) => link.node === node.id && link.param === key));
+  const out = `<button type="button" class="port out param-out${given ? " linked" : ""}" data-param-out="${key}" data-data="${MODEL_DATA}" title="Отдать модель параметра" aria-label="Отдать модель параметра"></button>`;
+  return into + out;
+}
+
+function linkedPick(node, key) {
+  const source = linkedSource(node, key);
+  const name = node.links[key].param ? `${label(source)} · Модель` : label(source);
+  return `<div class="pick linked" title="Модель приходит по связи">← ${esc(name)}</div>`;
 }
 
 function modelBody(node) {
   const model = catalog.models[node.params.model_id];
   const lost = node.params.model_id !== null && !model;
-  const note = model ? "" : `<p class="muted">${lost ? "Модель удалена из каталога. Выберите заново." : "Выберите модель из каталога."}</p>`;
-  return `${thumb(node)}${note}<div class="field"><span>Модель</span>
-<button type="button" data-pick-open="${esc(node.id)}">${esc(model?.name ?? "Выбрать")} ▾</button></div>`;
+  const note = lost ? `<p class="muted">Модель удалена из каталога. Выберите заново.</p>` : "";
+  const clear = model ? `<button type="button" data-pick-clear aria-label="Сбросить модель" title="Сбросить">×</button>` : "";
+  const pick = linkedSource(node, "model_id")
+    ? linkedPick(node, "model_id")
+    : `<div class="pick"><button type="button" data-pick-open="${esc(node.id)}" title="Выбрать модель">${esc(model?.name ?? "Выбрать")}</button>${clear}</div>`;
+  return `${thumb(node)}${note}<div class="field">${paramPort(node, "model_id")}<span>Модель</span>${pick}</div>`;
 }
 
 function componentParts(node) {
@@ -474,6 +556,7 @@ function cutterId(node) {
 }
 
 function componentGhost(node) {
+  if (linkedSource(node, "cut_model_id")) return catalog.models[catalog.components[node.params.component_id]?.base] ? linkedParts(node, "cut_model_id", { ghost: true }) : [];
   const component = catalog.components[node.params.component_id];
   const cutter = catalog.models[cutterId(node)];
   if (!cutter || !catalog.models[component?.base] || cutterId(node) === component.base) return [];
@@ -492,7 +575,9 @@ function componentNote(node) {
 function cutNote(node) {
   const { component_id, cut, cut_model_id } = node.params;
   const component = catalog.components[component_id];
+  if (linkedSource(node, "cut_model_id")) return "";
   if (cut === "model") {
+    if (cut_model_id === null) return "Выберите модель выреза.";
     if (!catalog.models[cut_model_id]) return "Модель выреза удалена из каталога. Выберите заново.";
     if (cut_model_id === component?.base) return "Вырез совпадает с основой компонента. Смените или отключите вырез.";
   }
@@ -506,14 +591,17 @@ function cutNote(node) {
 function componentBody(node) {
   const { component_id, cut, cut_model_id } = node.params;
   const paragraph = (text) => (text ? `<p class="muted">${text}</p>` : "");
+  const linked = linkedSource(node, "cut_model_id");
   const modes = Object.entries(CUT_MODES).map(
     ([mode, title]) => `<option value="${mode}"${mode === cut ? " selected" : ""}>${title}</option>`,
   );
+  const pick = linked
+    ? linkedPick(node, "cut_model_id")
+    : `<button type="button" data-pick-open="${esc(node.id)}:cut">${esc(catalog.models[cut_model_id]?.name ?? "Выбрать")} ▾</button>`;
   return `${thumb(node)}${paragraph(componentNote(node))}<div class="field"><span>Компонент</span>
 <button type="button" data-component-open="${esc(node.id)}">${esc(catalog.components[component_id]?.name ?? "Выбрать")} ▾</button></div>
-<div class="field"><span>Вырез</span><select data-cut aria-label="Режим выреза">${modes.join("")}</select></div>
-<div class="field"${cut === "model" ? "" : " hidden"}><span>Модель</span>
-<button type="button" data-pick-open="${esc(node.id)}:cut">${esc(catalog.models[cut_model_id]?.name ?? "Выбрать")} ▾</button></div>${paragraph(cutNote(node))}`;
+<div class="field"><span>Вырез</span><select data-cut aria-label="Режим выреза"${linked ? " disabled" : ""}>${modes.join("")}</select></div>
+<div class="field">${paramPort(node, "cut_model_id")}<span>Модель</span>${pick}</div>${paragraph(cutNote(node))}`;
 }
 
 // Выбор компонента и модели выреза проверяет сервер: в граф попадает только принятый выбор.
@@ -549,7 +637,9 @@ function content(node) {
     shown
       .map(
         (block) =>
-          `<details data-block="${esc(block.key)}"${node.open?.includes(block.key) ? " open" : ""}><summary>${esc(block.title)}</summary>${block.body(node)}</details>`,
+          block.row
+            ? `<div class="field" data-block="${esc(block.key)}"><span>${esc(block.title)}</span>${block.body(node)}</div>`
+            : `<details data-block="${esc(block.key)}"${node.open?.includes(block.key) ? " open" : ""}><summary>${esc(block.title)}</summary>${block.body(node)}</details>`,
       )
       .join("")
   );
@@ -558,9 +648,12 @@ function content(node) {
 function card(node) {
   const type = TYPES[node.type];
   const inPort = type.input
-    ? `<button type="button" class="port in" title="${node.input ? "Отключить" : "Вход"}"></button>`
+    ? `<button type="button" class="port in${find(node.input) ? " linked" : ""}" data-data="${type.input.join(" ")}" title="${node.input ? "Отключить" : "Вход"}"></button>`
     : "";
-  const outPort = type.output ? '<button type="button" class="port out" title="Потянуть связь"></button>' : "";
+  const fed = graph.nodes.some(
+    (other) => other.input === node.id || Object.values(other.links ?? {}).some((link) => link.node === node.id && !link.param),
+  );
+  const outPort = type.output ? `<button type="button" class="port out${fed ? " linked" : ""}" data-data="${type.output}" title="Потянуть связь"></button>` : "";
   const fold = type.folds
     ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
     : "";
@@ -569,8 +662,10 @@ function card(node) {
       ? '<button type="button" data-act="run" title="Запустить ветки старта" aria-label="Запустить ветки старта">▶</button>'
       : "";
   const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>${footer(node)}` : "";
-  return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
-${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
+  const size = (node.width ? `;width:${node.width}px` : "") + (node.height && !node.collapsed ? `;height:${node.height}px` : "");
+  const grip = type.folds ? '<div class="grip" title="Изменить размер"></div>' : "";
+  return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px${size}">
+${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}${grip}</article>`;
 }
 
 function paint() {
@@ -658,6 +753,15 @@ function zoom(factor, at = [board.clientWidth / 2, board.clientHeight / 2]) {
   save();
 }
 
+// Значения полей обрезаются многоточием, поэтому min-content ноды — это подписи, кнопки и поля координат.
+function leastWidth(el) {
+  const width = el.style.width;
+  el.style.width = "min-content";
+  const least = el.offsetWidth;
+  el.style.width = width;
+  return Math.max(MIN_WIDTH, least);
+}
+
 function center(el) {
   const rect = el.getBoundingClientRect();
   return local(point({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
@@ -673,9 +777,25 @@ function lines(draft = "") {
   for (const node of graph.nodes) {
     const source = node.input && find(node.input);
     if (!source) continue;
-    const from = element(source).querySelector(".out");
+    const from = element(source).querySelector(".port.out:not(.param-out)");
     const to = element(node).querySelector(".in");
     markup += wire(center(from), center(to), `data-dest="${esc(node.id)}"`, "<title>Нажмите, чтобы отключить</title>");
+  }
+  for (const node of graph.nodes) {
+    for (const key of Object.keys(node.links ?? {})) {
+      const source = linkedSource(node, key);
+      if (!source) continue;
+      const el = element(node);
+      // У свёрнутой ноды поля нет: связь подходит к левому краю шапки.
+      const to = el.querySelector(`.port.param[data-param="${key}"]`) ?? el.querySelector(".head");
+      const end = to.classList.contains("head") ? [node.x, node.y + PORT_Y] : center(to);
+      const param = node.links[key].param;
+      const sourceEl = element(source);
+      const port = param ? sourceEl.querySelector(`[data-param-out="${param}"]`) : sourceEl.querySelector(".port.out:not(.param-out)");
+      // У свёрнутой ноды выхода параметра нет: связь выходит из правого края шапки.
+      const start = port ? center(port) : [source.x + sourceEl.offsetWidth, source.y + PORT_Y];
+      markup += wire(start, end, `class="param" data-param-dest="${esc(node.id)}:${key}"`, "<title>Нажмите, чтобы отключить</title>");
+    }
   }
   wires.innerHTML = markup + draft;
 }
@@ -707,10 +827,26 @@ function reveal(node) {
   save();
 }
 
+// Выход отдаёт один вид данных, вход перечисляет принимаемые через пробел. Принимает порт или строку данных.
+function fits(output, input) {
+  const given = output.dataset?.data ?? output;
+  return (input.dataset?.data ?? input).split(" ").includes(given);
+}
+
+// Выход параметра отдаёт модель каталога, а не рабочую копию, поэтому в цепочку не встаёт.
+function joins(outPort, inPort) {
+  return fits(outPort, inPort) && (!outPort.dataset.paramOut || Boolean(inPort.dataset.param));
+}
+
 function createMenu(event, portEl) {
+  if (portEl?.dataset.paramOut) return toast("Соедините с полем «Модель» другой ноды");
   const at = local(point(event));
   const fromOutput = portEl?.classList.contains("out");
-  const kinds = Object.keys(TYPES).filter((kind) => !portEl || (fromOutput ? TYPES[kind].input : TYPES[kind].output));
+  const kinds = Object.keys(TYPES).filter((kind) => {
+    if (!portEl) return true;
+    const type = TYPES[kind];
+    return fromOutput ? type.input && fits(portEl, type.input.join(" ")) : type.output && fits(type.output, portEl);
+  });
   const insert = (kind) => {
     const node = {
       id: newId(),
@@ -720,9 +856,16 @@ function createMenu(event, portEl) {
       input: null,
       params: TYPES[kind].params(),
     };
+    const other = portEl && owner(portEl);
+    const key = portEl?.dataset.param;
+    if (key === "cut_model_id" && other.params.component_id === null) return toast("Сначала выберите компонент");
     graph.nodes.push(node);
+    if (key) {
+      link(node, other, key);
+      reveal(node);
+      return TYPES[kind].created?.(node);
+    }
     if (portEl) {
-      const other = owner(portEl);
       if (fromOutput) node.input = other.id;
       else other.input = node.id;
     }
@@ -746,6 +889,7 @@ function disconnect(node) {
 
 function remove(node) {
   for (const other of graph.nodes) if (other.input === node.id) other.input = null;
+  for (const other of graph.nodes) for (const [key, link] of Object.entries(other.links ?? {})) if (link.node === node.id) unlink(other, key);
   graph.nodes = graph.nodes.filter((other) => other !== node);
   changed();
 }
@@ -768,6 +912,7 @@ function duplicate(node) {
     copy.id = fresh.get(source.id);
     copy.y += offset;
     copy.input = fresh.get(source.input) ?? null;
+    for (const link of Object.values(copy.links ?? {})) link.node = fresh.get(link.node) ?? link.node;
     TYPES[copy.type].copied?.(copy.params);
     graph.nodes.push(copy);
   }
@@ -829,12 +974,18 @@ board.addEventListener("pointerdown", (event) => {
     drag = { portEl, out };
     board.classList.add("connecting");
     for (const other of board.querySelectorAll(".port")) {
-      if (other.classList.contains("out") !== out) other.classList.add("match");
+      if (other.classList.contains("out") !== out && (out ? joins(portEl, other) : joins(other, portEl))) other.classList.add("match");
     }
     return;
   }
   if (target.closest("button, input, select, label, path")) return;
   const node = owner(target);
+  if (target.closest(".grip")) {
+    event.preventDefault();
+    const el = element(node);
+    drag = { resize: node, from: point(event), origin: [el.offsetWidth, el.offsetHeight], least: leastWidth(el) };
+    return;
+  }
   if (node && !target.closest(".head")) return;
   drag = { node, from: point(event), origin: node ? [node.x, node.y] : [view.x, view.y] };
 });
@@ -850,6 +1001,16 @@ document.addEventListener("pointermove", (event) => {
     const a = center(drag.portEl);
     const b = local(at);
     lines(drag.out ? wire(a, b, 'class="draft"') : wire(b, a, 'class="draft"'));
+    return;
+  }
+  if (drag.resize) {
+    const width = Math.round(Math.min(MAX_WIDTH, Math.max(drag.least, drag.origin[0] + (at[0] - drag.from[0]) / view.scale)));
+    const height = Math.round(Math.max(MIN_HEIGHT, drag.origin[1] + (at[1] - drag.from[1]) / view.scale));
+    Object.assign(drag.resize, { width, height });
+    drag.moved = true;
+    Object.assign(element(drag.resize).style, { width: width + "px", height: height + "px" });
+    lines();
+    drawThumbs(element(drag.resize));
     return;
   }
   const k = drag.node ? view.scale : 1;
@@ -868,8 +1029,16 @@ document.addEventListener("pointermove", (event) => {
 
 document.addEventListener("pointerup", (event) => {
   if (!drag) return;
-  const { portEl, out, moved, node: movedNode } = drag;
+  const { portEl, out, moved, node: movedNode, resize } = drag;
   drag = null;
+  if (resize) {
+    if (moved) {
+      record();
+      save();
+      drawThumbs();
+    }
+    return;
+  }
   if (!portEl) {
     if (moved && movedNode) record();
     if (moved) save();
@@ -881,12 +1050,22 @@ document.addEventListener("pointerup", (event) => {
   const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".port");
   if (target === portEl) {
     const node = owner(portEl);
-    if (!out && node.input) disconnect(node);
+    const key = portEl.dataset.param;
+    if (portEl.dataset.paramOut) return;
+    if (key && node.links?.[key]) {
+      unlink(node, key);
+      return changed();
+    }
+    if (!out && !key && node.input) disconnect(node);
     else createMenu({ clientX: event.clientX + (out ? 64 : -64), clientY: event.clientY }, portEl);
     return;
   }
   if (!target) return createMenu(event, portEl);
   if (out === target.classList.contains("out")) return toast("Соедините выход со входом");
+  const [outPort, inPort] = out ? [portEl, target] : [target, portEl];
+  if (outPort.dataset.paramOut && !inPort.dataset.param) return toast("Выход параметра соединяется только с полем «Модель»");
+  if (!fits(outPort, inPort)) return toast("Выход отдаёт не те данные, что принимает вход");
+  if (inPort.dataset.param) return link(owner(outPort), owner(inPort), inPort.dataset.param, outPort.dataset.paramOut);
   connect(owner(out ? portEl : target), owner(out ? target : portEl));
 });
 
@@ -907,6 +1086,13 @@ board.addEventListener(
 board.addEventListener("click", (event) => {
   const path = event.target.closest("path[data-dest]");
   if (path) return disconnect(find(path.dataset.dest));
+  const linkPath = event.target.closest("path[data-param-dest]");
+  if (linkPath) {
+    const [nodeId, key] = linkPath.dataset.paramDest.split(":");
+    unlink(find(nodeId), key);
+    return changed();
+  }
+
   const art = event.target.closest(".node .art");
   if (art) return viewStep(owner(art));
   const button = event.target.closest("button");
@@ -921,8 +1107,9 @@ board.addEventListener("click", (event) => {
 
 board.addEventListener("input", (event) => {
   const key = event.target.dataset.set;
-  const value = event.target.valueAsNumber;
-  if (!key || !Number.isFinite(value)) return;
+  const text = event.target.value.trim().replace(",", ".");
+  const value = Number(text);
+  if (!key || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text) || !Number.isFinite(value)) return;
   const [name, index] = key.split(".");
   owner(event.target).params[name][index] = value;
   showStates();
@@ -972,6 +1159,21 @@ setupPicker((slot, modelId, url, name) => {
   if (role === "cut") return chooseInstance(nodeId, { cut: "model", cut_model_id: Number(modelId) });
   catalog.models[modelId] = { name, url };
   node.params.model_id = Number(modelId);
+  changed();
+});
+
+board.addEventListener("dblclick", (event) => {
+  if (!event.target.closest(".node .head") || event.target.closest("button")) return;
+  const node = owner(event.target);
+  if (!node.width && !node.height) return;
+  delete node.width;
+  delete node.height;
+  changed();
+});
+
+board.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-pick-clear]")) return;
+  owner(event.target).params.model_id = null;
   changed();
 });
 
