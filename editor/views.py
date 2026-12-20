@@ -59,7 +59,8 @@ def flow_states(request, pk):
 @require_POST
 def flow_run(request, pk):
     try:
-        calculation.start(pk)
+        start = request.POST.get("start")
+        calculation.start(pk, {start} if start else None)
     except Flow.DoesNotExist:
         raise Http404("Флоу не найден.") from None
     return render(request, "editor/_states.html", _states(Flow.objects.get(pk=pk)))

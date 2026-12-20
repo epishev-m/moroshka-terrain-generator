@@ -165,7 +165,7 @@ function chainParts(node, last = true) {
 
 // Состояния расчёта приходят с сервера и в граф не входят.
 const statesBox = document.getElementById("flow-states");
-const STATE_TEXTS = { running: "Расчёт…", actual: "Рассчитано", stale: "Требуется пересчёт", blocked: "Ошибка входа" };
+const STATE_TEXTS = { running: "Расчёт…", actual: "Рассчитано", stale: "Требуется пересчёт", blocked: "Заблокировано ошибкой входа" };
 const ORIGIN = placement([0, 0, 0], [0, 0, 0]);
 let states = {};
 let calculated = {};
@@ -266,16 +266,32 @@ function showStates() {
 statesBox.addEventListener("htmx:afterSwap", readStates);
 
 // Расчёт идёт по сохранённому графу, поэтому запуск ждёт автосохранения.
-document.getElementById("run").addEventListener("htmx:confirm", async (event) => {
-  event.preventDefault();
+const runButton = document.getElementById("run");
+
+async function saved() {
   clearTimeout(saveTimer);
   while ((dirty || sending) && !saveState.classList.contains("failed")) {
     await send();
     if (sending) await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  if (dirty || saveState.classList.contains("failed")) return toast("Граф не сохранён, запуск невозможен");
-  event.detail.issueRequest(true);
+  if (!dirty && !saveState.classList.contains("failed")) return true;
+  toast("Граф не сохранён, запуск невозможен");
+  return false;
+}
+
+runButton.addEventListener("htmx:confirm", async (event) => {
+  event.preventDefault();
+  if (await saved()) event.detail.issueRequest(true);
 });
+
+async function runStart(node) {
+  if (!(await saved())) return;
+  htmx.ajax("POST", runButton.getAttribute("hx-post"), {
+    target: "#flow-states",
+    values: { start: node.id },
+    headers: { "X-CSRFToken": board.dataset.csrf },
+  });
+}
 
 function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
@@ -400,9 +416,13 @@ function card(node) {
   const fold = type.folds
     ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
     : "";
+  const run =
+    node.type === "start"
+      ? '<button type="button" data-act="run" title="Запустить ветки старта" aria-label="Запустить ветки старта">▶</button>'
+      : "";
   const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>${footer(node)}` : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
-${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
+${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
 }
 
 function paint() {
@@ -746,6 +766,7 @@ board.addEventListener("click", (event) => {
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
   if (button.dataset.act === "fold") return fold(owner(button));
+  if (button.dataset.act === "run") return runStart(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
 });
 
