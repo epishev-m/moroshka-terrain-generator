@@ -57,10 +57,13 @@ export function modelMaterial(options) {
   return new THREE.MeshLambertMaterial({ color: 0x8e8e8e, flatShading: true, side: THREE.DoubleSide, ...options });
 }
 
-function buildScene(geometry, camera) {
+// subject — геометрия или { object, boundingSphere }: готовый объект сцены с центром в начале координат.
+function buildScene(subject, camera) {
   const scene = createScene(camera);
   // Без модели сцена та же, только пустая.
-  if (!geometry) return scene;
+  if (!subject) return scene;
+  if (subject.object) return scene.add(subject.object);
+  const geometry = subject;
   const mesh = new THREE.Mesh(geometry, modelMaterial());
   // Сдвигаем объект сцены, координаты вершин остаются исходными.
   mesh.position.copy(geometry.boundingBox.getCenter(new THREE.Vector3())).negate();
@@ -250,7 +253,7 @@ export function createViewer(container) {
     resize();
   }
 
-  return { show, clear: () => show(null) };
+  return { show, render, clear: () => show(null) };
 }
 
 export function renderPreview(geometry, width = 480, height = 370) {
