@@ -23,24 +23,28 @@ class SectionTests(TestCase):
         page = self.client.get(reverse("editor:home"))
         self.assertContains(page, "<h1>Редактор</h1>")
         self.assertContains(page, f'class="module" href="{reverse("editor:flows")}"')
-        self.assertContains(page, "<h2>Генерация</h2>")
+        self.assertContains(page, "<h2>Мастерская</h2>")
         self.assertContains(page, 'title="Редактор" class="on"')
 
 
 class FlowListTests(TestCase):
     def test_empty_list_explains_how_to_create_first_flow(self):
         page = self.client.get(reverse("editor:flows"))
-        self.assertContains(page, "Флоу пока нет.")
-        self.assertContains(page, "Создать флоу")
+        self.assertContains(page, "Схем пока нет.")
+        self.assertContains(page, "Создать схему")
 
     def test_list_shows_name_and_thumbnail_of_each_flow(self):
         floor = services.create_flow("Каменный пол")
         wall = services.create_flow("Стена <1>")
         page = self.client.get(reverse("editor:flows"))
-        self.assertNotContains(page, "Флоу пока нет.")
+        self.assertNotContains(page, "Схем пока нет.")
+        self.assertNotContains(page, "Переименовать")
+        self.assertNotContains(page, "Удалить")
         self.assertContains(page, "<b>Каменный пол</b>")
         self.assertContains(page, "<b>Стена &lt;1&gt;</b>")
         self.assertContains(page, 'class="art"', count=2)
+        self.assertContains(page, "<h1>Мастерская</h1>")
+        self.assertContains(page, '<span class="chip">Нод: 1</span>', count=2)
         for flow in (floor, wall):
             self.assertContains(page, f'href="{reverse("editor:flow", args=[flow.pk])}"')
 
@@ -60,32 +64,49 @@ class FlowListTests(TestCase):
         self.assertContains(page, 'id="create-dialog" class="window small" aria-labelledby="create-title" data-open')
         self.assertFalse(Flow.objects.exists())
 
-    def test_flow_is_renamed_from_list(self):
+    def test_flow_is_renamed_from_its_page(self):
         flow = services.create_flow("Пол")
         url = reverse("editor:flow_rename", args=[flow.pk])
-        self.assertContains(self.client.get(reverse("editor:flows")), f'action="{url}"')
-        self.assertRedirects(self.client.post(url, {"name": "Стена"}), reverse("editor:flows"))
+        page = reverse("editor:flow", args=[flow.pk])
+        self.assertContains(self.client.get(page), f'action="{url}" data-autosave')
+        self.assertNotContains(self.client.get(page), "rename-dialog")
+        self.assertEqual(self.client.post(url, {"name": "Стена"}, headers={"X-Autosave": "1"}).status_code, 204)
         flow.refresh_from_db()
         self.assertEqual(flow.name, "Стена")
 
     def test_invalid_rename_keeps_name_and_shows_error(self):
         flow = services.create_flow("Пол")
         page = self.client.post(reverse("editor:flow_rename", args=[flow.pk]), {"name": "я" * 201})
-        self.assertContains(page, "Название длиннее 200 символов.")
-        self.assertContains(page, f'id="rename-{flow.pk}-dialog" class="window small" aria-labelledby="rename-{flow.pk}-title" data-open')
+        self.assertContains(page, "Название длиннее 200 символов.", status_code=422)
         flow.refresh_from_db()
         self.assertEqual(flow.name, "Пол")
 
     def test_delete_asks_for_confirmation_and_removes_flow(self):
         flow = services.create_flow("Пол")
         url = reverse("editor:flow_delete", args=[flow.pk])
-        page = self.client.get(reverse("editor:flows"))
-        self.assertContains(page, "Удалить флоу «Пол»?")
-        self.assertContains(page, f'data-dialog="delete-{flow.pk}-dialog"')
+        page = self.client.get(reverse("editor:flow", args=[flow.pk]))
+        self.assertContains(page, "Удалить схему «Пол»?")
+        self.assertContains(page, 'data-dialog="delete-dialog"')
         self.assertEqual(self.client.get(url).status_code, 405)
         self.assertTrue(Flow.objects.exists())
         self.assertRedirects(self.client.post(url), reverse("editor:flows"))
         self.assertFalse(Flow.objects.exists())
+
+    def test_search_filters_flows_by_name(self):
+        services.create_flow("Каменный пол")
+        services.create_flow("Стена")
+        page = self.client.get(reverse("editor:flows"), {"q": "  КАМЕННЫЙ "})
+        self.assertContains(page, "<b>Каменный пол</b>")
+        self.assertNotContains(page, "<b>Стена</b>")
+        self.assertContains(page, "Найдено 1")
+        self.assertContains(page, 'value="КАМЕННЫЙ"')
+
+    def test_search_without_matches_says_so(self):
+        services.create_flow("Пол")
+        page = self.client.get(reverse("editor:flows"), {"q": "стена"}, headers={"HX-Request": "true"})
+        self.assertContains(page, "По этому запросу ничего не найдено.")
+        self.assertContains(page, 'hx-swap-oob="true">Ничего не найдено')
+        self.assertNotContains(page, "<h1>")
 
     def test_missing_flow_gives_404(self):
         for name in ("flow_rename", "flow_delete"):

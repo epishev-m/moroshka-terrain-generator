@@ -1,0 +1,22 @@
+{% if not flows %}
+<div class="empty">
+  {% if filtered %}
+  <p>По этому запросу ничего не найдено.</p>
+  {% else %}
+  <p>Схем пока нет. Создайте первую: задайте название, и она откроется на холсте.</p>
+  <button type="button" class="primary with-icon" aria-haspopup="dialog" data-dialog="create-dialog">{% include "library/_icon.html" with icon="add" %}Создать схему</button>
+  {% endif %}
+</div>
+{% endif %}
+<div class="grid">
+  {% for flow in flows %}
+  <a class="card flow-card" href="{{ flow.get_absolute_url }}">
+    <div class="art">{% include "editor/_flow_art.html" %}</div>
+    <div class="info">
+      <small>Схема</small>
+      <b>{{ flow.name }}</b>
+      <span class="chip">Нод: {{ flow.node_count }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>

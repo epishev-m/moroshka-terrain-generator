@@ -18,6 +18,10 @@ class Flow(NamedModel):
     def get_absolute_url(self):
         return reverse("editor:flow", args=[self.pk])
 
+    @property
+    def node_count(self):
+        return len(self.graph.get("nodes", []))
+
 
 class NodeState(models.Model):
     """Состояние расчёта ноды. Хранится отдельно от графа: автосохранение его не трогает."""

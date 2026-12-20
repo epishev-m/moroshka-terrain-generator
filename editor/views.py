@@ -1,11 +1,12 @@
 import json
 from functools import wraps
 
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.cache import patch_vary_headers
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from library.models import Collection
+from library.models import Collection, normalize_name
 from library.services import LibraryError
 
 from . import calculation, saving, services
@@ -20,7 +21,7 @@ def _flow_or_404(view):
         try:
             return view(*args, **kwargs)
         except Flow.DoesNotExist:
-            raise Http404("Флоу не найден.") from None
+            raise Http404("Схема не найдена.") from None
 
     return wrapped
 
@@ -49,7 +50,16 @@ def home(request):
 
 
 def _flows(request, **context):
-    return render(request, "editor/flows.html", {**NAV, "flows": Flow.objects.all(), **context})
+    query = request.GET.get("q", "").strip()
+    flows = Flow.objects.all()
+    if needle := normalize_name(query):
+        flows = flows.filter(name_normalized__contains=needle)
+    htmx = request.headers.get("HX-Request") == "true"
+    template = "editor/_flows_update.html" if htmx else "editor/flows.html"
+    context = {**NAV, "flows": flows, "query": query, "filtered": bool(query), **context}
+    response = render(request, template, context)
+    patch_vary_headers(response, ["HX-Request"])
+    return response
 
 
 @require_http_methods(["GET", "POST"])
@@ -65,14 +75,17 @@ def flows(request):
 
 @require_GET
 def flow(request, pk):
-    opened = get_object_or_404(Flow, pk=pk)
+    return _flow_page(request, get_object_or_404(Flow, pk=pk))
+
+
+def _flow_page(request, opened, **extra):
     catalog = {
         "models": services.catalog_models(opened.graph),
         "components": services.catalog_components(opened.graph),
     }
     saved = services.saved_models(opened.graph)
     collections = [{"id": collection.pk, "name": collection.name} for collection in Collection.objects.all()]
-    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, "collections": collections, **_states(opened)}
+    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, "collections": collections, **_states(opened), **extra}
     return render(request, "editor/flow.html", context)
 
 
@@ -170,8 +183,10 @@ def flow_rename(request, pk):
     try:
         services.rename_flow(pk, request.POST.get("name"))
     except LibraryError as error:
-        return _flows(request, error=error, failed=pk, draft=request.POST.get("name", ""))
-    return redirect("editor:flows")
+        return HttpResponse(error.message, status=422, content_type="text/plain")
+    if request.headers.get("X-Autosave"):
+        return HttpResponse(status=204)
+    return redirect("editor:flow", pk)
 
 
 @require_POST

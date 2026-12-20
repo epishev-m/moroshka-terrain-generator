@@ -1,10 +1,11 @@
-.flow-card > a { display: block; color: inherit; text-decoration: none; }
 .flow-card .art svg { position: absolute; inset: 0; margin: auto; width: 70%; height: 80%; fill: none; stroke: var(--muted); stroke-width: 3; }
-.flow-card .toolbar { margin: 0; padding: 0 16px 16px; }
 
 .flow-page { display: flex; flex-direction: column; height: 100vh; }
 .flow-bar { display: flex; align-items: center; gap: 14px; padding: 12px 76px 12px 20px; border-bottom: 1px solid var(--border); }
-.flow-bar h1 { margin: 0; font-size: 20px; min-width: 0; overflow-wrap: anywhere; }
+.flow-name { flex: 1; display: flex; align-items: center; gap: 14px; min-width: 0; }
+.flow-name h1 { display: flex; margin: 0; min-width: 0; }
+.flow-name input { width: 24ch; max-width: 100%; font: inherit; font-size: 20px; font-weight: 700; padding: 4px 8px; border-color: var(--border); background: var(--surface); }
+.flow-name input:hover { border-color: var(--muted); }
 #save-state { flex: 1; }
 #save-state.failed { color: var(--alert-text); }
 

@@ -1,0 +1,1 @@
+<p id="results-summary" class="muted summary" role="status"{% if oob %} hx-swap-oob="true"{% endif %}>{% if flows %}Найдено {{ flows|length }}{% elif filtered %}Ничего не найдено{% else %}Раздел пуст{% endif %}</p>

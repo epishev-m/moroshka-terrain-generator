@@ -79,8 +79,6 @@ button:hover, select:hover { border-color: #6c9982; }
   gap: 8px;
   flex-wrap: wrap;
 }
-.theme svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
-.theme { position: absolute; top: 14px; right: 20px; z-index: 6; display: flex; padding: 9px; }
 .theme .to-light, [data-theme=dark] .theme .to-dark { display: none; }
 [data-theme=dark] .theme .to-light { display: block; }
 
@@ -649,10 +647,10 @@ form.htmx-request #import-save { pointer-events: none; opacity: .6; }
   .nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px; }
   .nav > a, .nav .soon, .nav button { width: auto; }
   .nav .brand { margin: 0; }
-  /* Справа стоит кнопка темы. Подпункты идут отдельной строкой под разделами. */
-  .nav { padding-right: 64px; }
-  .sub { order: 1; display: flex; flex-wrap: wrap; flex: 0 0 calc(100% + 56px); margin: 0 -56px 0 0; padding: 0; border: 0; }
-  .nav .foot { display: none; }
+  /* Подпункты идут отдельной строкой под разделами. */
+  .sub { order: 1; display: flex; flex-wrap: wrap; flex: 0 0 100%; margin: 0; padding: 0; border: 0; }
+  .nav .foot { margin: 0 0 0 auto; padding: 0; border: 0; }
+  .nav .foot .label, #nav-toggle { display: none; }
 }
 
 /* Выбор модели из каталога и ссылки на модели в окнах импорта и карточки */

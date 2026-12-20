@@ -3,6 +3,7 @@
 {% block title %}{{ flow.name }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'editor/editor.css' %}">
+<script type="module" src="{% static 'library/dialog.js' %}"></script>
 <script type="importmap">
 {"imports": {
   "three": "{% static 'library/three/three.module.min.js' %}",
@@ -13,9 +14,13 @@
 {% block body %}
 <main class="workspace flow-page">
   <header class="flow-bar">
-    <a class="button" href="{% url 'editor:flows' %}">← Генерация</a>
-    <h1>{{ flow.name }}</h1>
-    <small id="save-state" role="status">✓ Сохранено</small>
+    <form class="flow-name" method="post" action="{% url 'editor:flow_rename' flow.pk %}" data-autosave>
+      {% csrf_token %}
+      <h1><input type="text" name="name" required maxlength="200" autocomplete="off" value="{{ flow.name }}" aria-label="Название схемы"></h1>
+      <button type="button" class="icon-button danger" aria-haspopup="dialog" data-dialog="delete-dialog" title="Удалить" aria-label="Удалить схему">{% include "library/_icon.html" with icon="delete" %}</button>
+      {# Один статус на холст и название: автосохранение ищет его внутри формы. #}
+      <small id="save-state" data-save-status role="status">✓ Сохранено</small>
+    </form>
     <button type="button" id="undo" title="Отменить" aria-label="Отменить" disabled>↶</button>
     <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled>↷</button>
     <button type="button" id="run" class="primary" hx-post="{% url 'editor:flow_run' flow.pk %}" hx-target="#flow-states" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>▶ Запустить всё</button>
@@ -32,6 +37,15 @@
   <div id="flow-menu" hidden></div>
   <div id="flow-toast" role="status" hidden></div>
   <div id="flow-states" hx-get="{% url 'editor:flow_states' flow.pk %}" hx-trigger="refresh" hidden>{% include "editor/_states.html" %}</div>
+  <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title">
+    <div class="row"><h2 id="delete-title">Удалить схему «{{ flow.name }}»?</h2></div>
+    <p>Модели и изделия, сохранённые из неё в каталог, останутся.</p>
+    <form method="post" action="{% url 'editor:flow_delete' flow.pk %}" class="toolbar">
+      {% csrf_token %}
+      <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
+      <button type="button" data-close autofocus>Отмена</button>
+    </form>
+  </dialog>
   {% include "library/_picker.html" %}
   <dialog id="component-dialog" class="window small" aria-labelledby="component-title">
     <div class="row">
