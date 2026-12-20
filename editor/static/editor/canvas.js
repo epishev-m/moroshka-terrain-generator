@@ -14,6 +14,13 @@ const saveState = document.getElementById("save-state");
 const PORT_Y = 23;
 const SAVE_DELAY = 400;
 const RETRY_DELAY = 3000;
+const HISTORY_LIMIT = 60;
+const COPY_GAP = 55;
+
+const PLACEMENT_BLOCKS = [
+  { key: "pos", title: "Положение, мм", body: (node) => vector(node, "position") },
+  { key: "rot", title: "Поворот, °", body: (node) => vector(node, "rotation") },
+];
 
 const TYPES = {
   start: {
@@ -23,21 +30,26 @@ const TYPES = {
     params: () => ({ name: "Старт" }),
     label: (node) => node.params.name,
     actions: (node) => [["Переименовать", () => renameStart(node)]],
+    copied: (params) => (params.name += " 2"),
   },
   result: {
     title: "Результат",
     input: true,
     output: false,
     params: () => ({}),
+    folds: true,
+    copied: (params) => delete params.saved_model,
   },
   model: {
     title: "Модель",
     input: true,
     output: true,
     params: () => ({ model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
+    folds: true,
     parts: (node) => modelParts(node),
     body: (node) => modelBody(node),
-    created: (node) => element(node).querySelector("[data-pick-open]").click(),
+    blocks: PLACEMENT_BLOCKS,
+    created: (node) => element(node).querySelector("[data-pick-open]")?.click(),
   },
 };
 
@@ -140,15 +152,13 @@ function drawThumbs() {
   for (const canvas of nodesLayer.querySelectorAll(".art canvas")) draw(canvas, chainParts(owner(canvas)));
 }
 
-function vector(node, key, title) {
+function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
     (axis, i) =>
       `<label>${axis}<input type="number" step="any" data-set="${key}.${i}" value="${node.params[key][i]}"></label>`,
   );
-  return `<div class="vector" role="group" aria-label="${title}"><span>${title}</span><div>${inputs.join("")}</div></div>`;
+  return `<div class="vector">${inputs.join("")}</div>`;
 }
-
-const placementFields = (node) => vector(node, "position", "Положение, мм") + vector(node, "rotation", "Поворот, °");
 
 function modelParts(node) {
   const model = catalog.models[node.params.model_id];
@@ -159,8 +169,23 @@ function modelBody(node) {
   const model = catalog.models[node.params.model_id];
   const lost = node.params.model_id !== null && !model;
   const note = model ? "" : `<p class="muted">${lost ? "Модель удалена из каталога. Выберите заново." : "Выберите модель из каталога."}</p>`;
-  return `${thumb(node)}<div class="pad">${note}<div class="field"><span>Модель</span>
-<button type="button" data-pick-open="${esc(node.id)}">${esc(model?.name ?? "Выбрать")} ▾</button></div>${placementFields(node)}</div>`;
+  return `${thumb(node)}${note}<div class="field"><span>Модель</span>
+<button type="button" data-pick-open="${esc(node.id)}">${esc(model?.name ?? "Выбрать")} ▾</button></div>`;
+}
+
+const blocks = (node) => TYPES[node.type].blocks ?? [];
+
+function content(node) {
+  const shown = blocks(node).filter((block) => !node.hidden?.includes(block.key));
+  return (
+    (TYPES[node.type].body?.(node) ?? "") +
+    shown
+      .map(
+        (block) =>
+          `<details data-block="${esc(block.key)}"${node.open?.includes(block.key) ? " open" : ""}><summary>${esc(block.title)}</summary>${block.body(node)}</details>`,
+      )
+      .join("")
+  );
 }
 
 function card(node) {
@@ -169,8 +194,12 @@ function card(node) {
     ? `<button type="button" class="port in" title="${node.input ? "Отключить" : "Вход"}"></button>`
     : "";
   const outPort = type.output ? '<button type="button" class="port out" title="Потянуть связь"></button>' : "";
+  const fold = type.folds
+    ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
+    : "";
+  const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>` : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
-${inPort}${outPort}<div class="head"><span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${type.body?.(node) ?? ""}</article>`;
+${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
 }
 
 function paint() {
@@ -180,7 +209,43 @@ function paint() {
   drawThumbs();
 }
 
+const undoButton = document.getElementById("undo");
+const redoButton = document.getElementById("redo");
+const undo = [];
+const redo = [];
+let settled = JSON.stringify(graph.nodes);
+
+function showHistory() {
+  undoButton.disabled = !undo.length;
+  redoButton.disabled = !redo.length;
+}
+
+function record() {
+  const now = JSON.stringify(graph.nodes);
+  if (now === settled) return;
+  undo.push(settled);
+  if (undo.length > HISTORY_LIMIT) undo.shift();
+  redo.length = 0;
+  settled = now;
+  showHistory();
+}
+
+function historyStep(from, to) {
+  if (!from.length || drag) return;
+  to.push(settled);
+  settled = from.pop();
+  graph.nodes = JSON.parse(settled);
+  menu.hidden = true;
+  showHistory();
+  paint();
+  save();
+}
+
+undoButton.addEventListener("click", () => historyStep(undo, redo));
+redoButton.addEventListener("click", () => historyStep(redo, undo));
+
 function changed() {
+  record();
   paint();
   save();
 }
@@ -321,9 +386,67 @@ function renameStart(node) {
   changed();
 }
 
-function nodeMenu(node, event) {
-  popup(event, [...(TYPES[node.type].actions?.(node) ?? []), ["Удалить", () => remove(node)]]);
+function duplicate(node) {
+  const ids = node.type === "start" ? downstream(node) : new Set([node.id]);
+  const sources = graph.nodes.filter((other) => ids.has(other.id));
+  const fresh = new Map(sources.map((source) => [source.id, newId()]));
+  const bottom = Math.max(...sources.map((source) => source.y + element(source).offsetHeight));
+  const offset = bottom - Math.min(...sources.map((source) => source.y)) + COPY_GAP;
+  for (const source of sources) {
+    const copy = structuredClone(source);
+    copy.id = fresh.get(source.id);
+    copy.y += offset;
+    copy.input = fresh.get(source.input) ?? null;
+    TYPES[copy.type].copied?.(copy.params);
+    graph.nodes.push(copy);
+  }
+  changed();
+  fit();
 }
+
+function toggleBlock(node, key) {
+  const hidden = node.hidden ?? [];
+  node.hidden = hidden.includes(key) ? hidden.filter((other) => other !== key) : [...hidden, key];
+  changed();
+}
+
+function fold(node) {
+  node.collapsed = !node.collapsed;
+  changed();
+}
+
+function nodeMenu(node, event) {
+  popup(event, [
+    ...(TYPES[node.type].actions?.(node) ?? []),
+    [node.type === "start" ? "Дублировать цепочку" : "Дублировать", () => duplicate(node)],
+    ...blocks(node).map((block) => [
+      (node.hidden?.includes(block.key) ? "○ " : "✓ ") + block.title,
+      () => toggleBlock(node, block.key),
+    ]),
+    ["Удалить", () => remove(node)],
+  ]);
+}
+
+// Событие toggle не всплывает, поэтому слушается на фазе перехвата.
+nodesLayer.addEventListener(
+  "toggle",
+  (event) => {
+    const node = event.target.isConnected && owner(event.target);
+    if (!node) return;
+    const before = node.open ?? [];
+    const open = [
+      ...before.filter((key) => node.hidden?.includes(key)),
+      ...[...element(node).querySelectorAll("details[open]")].map((el) => el.dataset.block),
+    ];
+    if ([...open].sort().join() === [...before].sort().join()) return;
+    node.open = open;
+    // Раскрытие блока сохраняется, но шагом истории не считается.
+    settled = JSON.stringify(graph.nodes);
+    lines();
+    save();
+  },
+  true,
+);
 
 board.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
@@ -374,9 +497,10 @@ document.addEventListener("pointermove", (event) => {
 
 document.addEventListener("pointerup", (event) => {
   if (!drag) return;
-  const { portEl, out, moved } = drag;
+  const { portEl, out, moved, node: movedNode } = drag;
   drag = null;
   if (!portEl) {
+    if (moved && movedNode) record();
     if (moved) save();
     return;
   }
@@ -416,6 +540,7 @@ board.addEventListener("click", (event) => {
   if (!button) return;
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
+  if (button.dataset.act === "fold") return fold(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
 });
 
@@ -435,6 +560,7 @@ board.addEventListener("change", (event) => {
   if (!key) return;
   const [name, index] = key.split(".");
   event.target.value = owner(event.target).params[name][index];
+  record();
 });
 
 setupPicker((nodeId, modelId, url, name) => {
@@ -447,6 +573,11 @@ setupPicker((nodeId, modelId, url, name) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") menu.hidden = true;
+  if (!(event.ctrlKey || event.metaKey) || event.target.matches?.("input, select, textarea")) return;
+  if (event.code !== "KeyZ" && event.code !== "KeyY") return;
+  event.preventDefault();
+  if (event.code === "KeyY" || event.shiftKey) historyStep(redo, undo);
+  else historyStep(undo, redo);
 });
 
 addEventListener("resize", () => lines());
