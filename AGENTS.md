@@ -1,6 +1,6 @@
 # TerrainFlow
 
-TerrainFlow is a local web library of original 3D terrain models for tabletop games and 3D printing. Read README.md before changing anything. The mockup mockups/library.html sets the agreed interface and filter behaviour. The editor is specified in docs/editor.md with the mockup mockups/editor.html. Use the terms from GLOSSARY.md.
+TerrainFlow is a local web library of original 3D terrain models for tabletop games and 3D printing. Read README.md before changing anything. The mockup mockups/library.html sets the agreed interface and filter behaviour. Use the terms from GLOSSARY.md.
 
 ## Stack
 
@@ -18,7 +18,7 @@ Test with `uv run python manage.py test`. Use synthetic meshes built in code. Do
 - Do not add vendor meshes to the repository, tests or model prompts. Original templates live outside version control.
 - Take mating dimensions from local measurements only. Never infer socket offsets from nominal pitch or thumbnails.
 - CAD checks do not confirm physical fit. Record a print result only when the operator reports one, and state the difference between CAD checks and verified print fit.
-- archive/terrainflow-v1 is reference material. Its own rules are in archive/terrainflow-v1/AGENTS.md. style.md describes the design style for future generation and is not needed for library work.
+- style.md describes the design style for future generation and is not needed for library work.
 
 ## Agent skills
 
