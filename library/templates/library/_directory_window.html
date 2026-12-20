@@ -1,13 +1,13 @@
 {% if record %}
 <dialog id="record-dialog" class="window" aria-labelledby="record-title" data-open>
   <div class="row">
-    <h2 id="record-title">{% if kind == "group" %}Группа{% else %}Коллекция{% endif %}</h2>
+    <h2 id="record-title">Коллекция</h2>
     {% include "library/_admin_close.html" %}
   </div>
 {% else %}
 <dialog id="create-dialog" class="window" aria-labelledby="create-title"{% if mode == "create" %} data-open{% endif %}>
   <div class="row">
-    <h2 id="create-title">{% if kind == "group" %}Новая группа{% else %}Новая коллекция{% endif %}</h2>
+    <h2 id="create-title">Новая коллекция</h2>
     <button type="button" class="icon-button" data-close title="Закрыть" aria-label="Закрыть">{% include "library/_icon.html" with icon="cancel" %}</button>
   </div>
 {% endif %}
@@ -30,39 +30,12 @@
         <a class="button danger with-icon" href="?mode=delete&amp;id={{ record.id }}{{ search_suffix }}" data-dialog="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
       </div>
       {% endif %}
-      {% if kind == "collection" %}
-      <div class="file divided"><h3 class="caption" id="directory-group-title">Группа</h3></div>
-      {% if record.technical_group_id %}
-      {% include "library/_directory_link.html" with linked=record.technical_group route="library:admin_groups" %}
-      {% endif %}
-      {% if not record.technical_group_id or mode == "edit" and error %}
-      <select name="technical_group_id" aria-labelledby="directory-group-title"{% if not record or record.technical_group_id %} required{% endif %}>
-        <option value="">{% if record %}Без группы{% else %}Выберите группу…{% endif %}</option>
-        {% for group in groups %}
-        <option value="{{ group.id }}"{% if draft.technical_group_id|stringformat:"s" == group.id|stringformat:"s" %} selected{% endif %}>{{ group.name }}</option>
-        {% endfor %}
-      </select>
-      {% else %}
-      <input type="hidden" name="technical_group_id" value="{{ record.technical_group_id }}">
-      {% endif %}
-      {% endif %}
       {% if record %}
-      {% if kind == "group" %}
-      <details class="file divided usage-section" open>
-        <summary><h3 class="caption">Коллекции</h3></summary>
-        {% for collection in linked_collections %}
-        {% include "library/_directory_link.html" with linked=collection route="library:admin_collections" %}
-        {% empty %}
-        <p class="muted">К группе пока не привязаны коллекции.</p>
-        {% endfor %}
-      </details>
-      {% else %}
       <div class="file divided"><h3 class="caption">Использование</h3></div>
       <dl class="facts aligned">
         <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
       </dl>
       {% if related %}{% include "library/_admin_related.html" %}{% endif %}
-      {% endif %}
       <small data-save-status role="status"></small>
       {% else %}
       <div class="actions">
@@ -76,14 +49,8 @@
 {% if record %}
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
   {% if mode == "delete" %}{% include "library/_admin_error.html" %}{% endif %}
-  {% if kind == "group" and related %}
-  <div class="row"><h2 id="delete-title">Нельзя удалить группу «{{ record.name }}»</h2></div>
-  <p>Перенесите или удалите связанные коллекции и изделия.</p>
-  {% include "library/_admin_related.html" %}
-  <div class="toolbar"><button type="button" data-close autofocus>Закрыть</button></div>
-  {% else %}
-  <div class="row"><h2 id="delete-title">Удалить {% if kind == "group" %}группу{% else %}коллекцию{% endif %} «{{ record.name }}»?</h2></div>
-  {% if kind == "collection" and record.product_count %}<p>Изделия останутся в библиотеке.</p>{% endif %}
+  <div class="row"><h2 id="delete-title">Удалить коллекцию «{{ record.name }}»?</h2></div>
+  {% if record.product_count %}<p>Изделия останутся в библиотеке.</p>{% endif %}
   <form method="post" class="toolbar">
     {% csrf_token %}
     <input type="hidden" name="action" value="delete">
@@ -91,14 +58,6 @@
     <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
     <button type="button" data-close autofocus>Отмена</button>
   </form>
-  {% endif %}
 </dialog>
 
-{% endif %}
-
-{% for collection in linked_collections %}
-{% include "library/_directory_unlink.html" with collection=collection group=record linked=collection %}
-{% endfor %}
-{% if kind == "collection" and record.technical_group_id %}
-{% include "library/_directory_unlink.html" with collection=record group=record.technical_group linked=record.technical_group %}
 {% endif %}

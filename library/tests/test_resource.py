@@ -17,10 +17,8 @@ NEW_STL = box_stl(extents=(30, 20, 4))
 class CardCase(MediaCase):
     def setUp(self):
         super().setUp()
-        self.standard = self.group
-        self.compact = services.create_technical_group("Компакт")
-        self.catacombs = services.create_collection("Катакомбы", self.standard.pk)
-        self.crypt = services.create_collection("Склеп", self.standard.pk)
+        self.catacombs = services.create_collection("Катакомбы")
+        self.crypt = services.create_collection("Склеп")
 
     def product(self, model=None, **fields):
         source = ModelSource(model_id=model.pk) if model else file_source(box_stl(), "floor.stl")
@@ -64,16 +62,8 @@ class UpdateProductTests(CardCase):
         self.assertEqual(self.snapshot(product.model), before)
         self.assertEqual(product.model.name, "Плита")
 
-    def test_group_filter_follows_collections(self):
-        product = self.product(collection_ids=[self.crypt.pk, self.catacombs.pk])
-        def matches():
-            return list(services.find_resources("products", technical_group_ids=[self.standard.pk]))
-        self.assertEqual(matches(), [product])
-        self.update(product, collection_ids=[])
-        self.assertEqual(matches(), [])
-
     def test_leaving_one_of_two_collections_keeps_the_same_product_in_the_other(self):
-        """Сценарий: добавить изделие в две коллекции своей группы, убрать из первой."""
+        """Сценарий: добавить изделие в две коллекции, убрать из первой."""
         product = self.product(collection_ids=[self.catacombs.pk, self.crypt.pk])
 
         self.update(product, collection_ids=[self.crypt.pk])
@@ -82,8 +72,8 @@ class UpdateProductTests(CardCase):
         self.assertFalse(self.catacombs.products.exists())
         self.assertEqual(Product.objects.count(), 1)
 
-    def test_update_accepts_collections_of_other_groups(self):
-        other = services.create_collection("Орбита", self.compact.pk)
+    def test_update_accepts_collections_on_update(self):
+        other = services.create_collection("Орбита")
         product = self.product()
         self.update(product, collection_ids=[self.catacombs.pk, other.pk])
         self.assertCountEqual(product.collections.all(), [self.catacombs, other])

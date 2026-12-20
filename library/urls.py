@@ -23,5 +23,4 @@ urlpatterns = [
     path("library/products/<int:pk>/", views.product_detail, name="product_detail"),
     path("library/components/<int:pk>/", views.component_detail, name="component_detail"),
     path("admin/collections/", views.admin_collections, name="admin_collections"),
-    path("admin/groups/", views.admin_groups, name="admin_groups"),
 ]

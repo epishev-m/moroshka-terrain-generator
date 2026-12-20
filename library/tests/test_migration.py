@@ -139,6 +139,12 @@ class SplitResourcesMigrationTests(TransactionTestCase):
         self.assertEqual((part.name, part.description, tags(part)), ("Ревизионный люк", "", []))
         self.assertEqual(moved.cutter.name, "Люк — вырез")
 
+        current = self.migrate([("library", "0013_remove_technical_group")])
+        migrated = current.get_model("library", "Product").objects.get(pk=product.pk)
+        self.assertCountEqual(migrated.collections.values_list("pk", flat=True), [c.pk for c in collections])
+        with self.assertRaises(LookupError):
+            current.get_model("library", "TechnicalGroup")
+
     def test_filled_library_cannot_be_rolled_back(self):
         from .test_models import make_model
 

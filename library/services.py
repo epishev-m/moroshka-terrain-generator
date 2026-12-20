@@ -22,7 +22,6 @@ from .models import (
     NamedModel,
     Product,
     StlModel,
-    TechnicalGroup,
     normalize_name,
 )
 
@@ -60,61 +59,15 @@ def _chosen(model, pk, message):
 
 
 @transaction.atomic
-def create_technical_group(name, description=""):
-    return TechnicalGroup.objects.create(name=_clean_name(name), description=description.strip())
-
-
-@transaction.atomic
-def update_technical_group(group_id, name, description=""):
-    group = _locked(TechnicalGroup, group_id)
-    group.name = _clean_name(name)
-    group.description = description.strip()
-    group.save()
-    return group
-
-
-def technical_group_dependencies(group_id):
-    collections = Collection.objects.filter(technical_group_id=group_id)
-    return [f"Коллекция «{c.name}»" for c in collections]
-
-
-@transaction.atomic
-def delete_technical_group(group_id):
-    group = _locked(TechnicalGroup, group_id)
-    dependencies = technical_group_dependencies(group.pk)
-    if dependencies:
-        raise LibraryError(
-            f"Группу «{group.name}» нельзя удалить, пока с ней связаны коллекции.",
-            dependencies,
-        )
-    group.delete()
-
-
-@transaction.atomic
-def create_collection(name, technical_group_id, description=""):
-    group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
+def create_collection(name, description=""):
     return Collection.objects.create(
-        name=_clean_name(name), technical_group=group, description=description.strip()
+        name=_clean_name(name), description=description.strip()
     )
 
 
 @transaction.atomic
-def unlink_collection(group_id, collection_id):
-    collection = _chosen(Collection, collection_id, "Коллекция не найдена.")
-    if not group_id or collection.technical_group_id != group_id:
-        raise LibraryError("Коллекция больше не привязана к этой группе.")
-    collection.technical_group = None
-    collection.save(update_fields=["technical_group"])
-
-
-@transaction.atomic
-def update_collection(collection_id, name, technical_group_id, description=""):
+def update_collection(collection_id, name, description=""):
     collection = _locked(Collection, collection_id)
-    if collection.technical_group_id is not None or technical_group_id:
-        group = _chosen(TechnicalGroup, technical_group_id, "Выберите группу.")
-    else:
-        group = None
-    collection.technical_group = group
     collection.name = _clean_name(name)
     collection.description = description.strip()
     collection.save()
@@ -559,7 +512,6 @@ def library_summary():
         "products": Product.objects.count(),
         "models": StlModel.objects.count(),
         "components": Component.objects.count(),
-        "groups": TechnicalGroup.objects.count(),
         "collections": Collection.objects.count(),
     }
 
@@ -568,22 +520,19 @@ def find_resources(
     catalog_type,
     *,
     query="",
-    technical_group_ids=(),
     collection_ids=(),
     without_collection=False,
 ):
     """Выдача объектов одного типа в каталоге.
 
     Поиск учитывает название самого ресурса.
-    Группы и коллекции есть только у изделий, для моделей и компонентов они не учитываются.
+    Коллекции есть только у изделий, для моделей и компонентов они не учитываются.
     """
     resources = CATALOG_MODEL[CatalogType(catalog_type)].objects.all()
     needle = normalize_name(query or "")
     if needle:
         resources = resources.filter(name_normalized__contains=needle)
     if catalog_type == CatalogType.PRODUCTS:
-        if technical_group_ids:
-            resources = resources.filter(collections__technical_group_id__in=technical_group_ids)
         if collection_ids or without_collection:
             in_collections = Q(collections__in=collection_ids)
             if without_collection:

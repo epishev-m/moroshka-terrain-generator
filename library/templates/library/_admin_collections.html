@@ -1,19 +1,13 @@
 <div id="admin-body" hx-boost="true" hx-target="this" hx-swap="outerHTML" hx-push-url="true">
   <div class="row">
     <h1>Коллекции</h1>
-    {% if groups %}<button type="button" class="primary icon-button" aria-haspopup="dialog" data-dialog="create-dialog" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
+    <button type="button" class="primary icon-button" aria-haspopup="dialog" data-dialog="create-dialog" title="Добавить коллекцию" aria-label="Добавить коллекцию"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
-  {% if not groups %}{% include "library/_admin_error.html" %}{% endif %}
-  {% if not groups %}
-  <p class="muted summary">Чтобы добавить коллекцию, сначала <a class="link" href="{% url 'library:admin_groups' %}" hx-boost="false">создайте группу</a>.</p>
-  {% endif %}
   {% include "library/_admin_search.html" with entries=collections %}
   <div class="grid">
     {% for collection in collections %}
-    {% include "library/_directory_card.html" with entry=collection kind="collection" %}
+    {% include "library/_directory_card.html" with entry=collection %}
     {% endfor %}
   </div>
-  {% if groups or record %}
-  {% include "library/_directory_window.html" with kind="collection" %}
-  {% endif %}
+  {% include "library/_directory_window.html" %}
 </div>

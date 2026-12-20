@@ -2,7 +2,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 
-from library.models import Collection, Component, Product, StlModel, TechnicalGroup, normalize_name
+from library.models import Collection, Component, Product, StlModel, normalize_name
 
 _hashes = iter(range(1, 10**6))
 
@@ -38,21 +38,18 @@ class NormalizedNameTests(TestCase):
         self.assertEqual(normalize_name("  МЕТАЛЛ   ржавый "), "металл ржавый")
 
     def test_save_keeps_normalized_name_in_sync(self):
-        group = TechnicalGroup.objects.create(name="  Материал ")
-        self.assertEqual(group.name, "Материал")
-        self.assertEqual(group.name_normalized, "материал")
+        collection = Collection.objects.create(name="  Материал ")
+        self.assertEqual(collection.name, "Материал")
+        self.assertEqual(collection.name_normalized, "материал")
 
-        group.name = "Сеттинг"
-        group.save(update_fields=["name"])
-        group.refresh_from_db()
-        self.assertEqual(group.name_normalized, "сеттинг")
+        collection.name = "Сеттинг"
+        collection.save(update_fields=["name"])
+        collection.refresh_from_db()
+        self.assertEqual(collection.name_normalized, "сеттинг")
 
 
 class EntityTests(TestCase):
-    def setUp(self):
-        self.group = TechnicalGroup.objects.create(name="Стандарт")
-
-    def test_product_without_group_can_lose_its_model(self):
+    def test_product_can_lose_its_model(self):
         product = make_product()
         product.model = None
         product.save()
@@ -87,8 +84,8 @@ class EntityTests(TestCase):
         self.assertFalse(fields & {"kind", "technical_group", "collections", "cell_shape", "cutter"})
 
     def test_product_in_two_collections_is_one_record(self):
-        first = Collection.objects.create(name="Катакомбы", technical_group=self.group)
-        second = Collection.objects.create(name="Склеп", technical_group=self.group)
+        first = Collection.objects.create(name="Катакомбы")
+        second = Collection.objects.create(name="Склеп")
         product = make_product(collections=[first, second])
 
         product.collections.remove(first)
@@ -96,17 +93,8 @@ class EntityTests(TestCase):
         self.assertEqual(Product.objects.count(), 1)
         self.assertEqual(list(second.products.all()), [product])
 
-    def test_group_with_collection_cannot_be_deleted(self):
-        collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
-        with self.assertRaises(ProtectedError):
-            self.group.delete()
-        collection.delete()
-        product = make_product()
-        self.group.delete()
-        product.refresh_from_db()
-
     def test_deleting_collection_keeps_products(self):
-        collection = Collection.objects.create(name="Катакомбы", technical_group=self.group)
+        collection = Collection.objects.create(name="Катакомбы")
         product = make_product(collections=[collection])
 
         collection.delete()

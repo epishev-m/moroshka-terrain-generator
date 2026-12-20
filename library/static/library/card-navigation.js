@@ -19,9 +19,6 @@ async function drain() {
       if (response.status === 422) throw new Error(await response.text());
       if (response.status !== 204) throw new Error();
       status.textContent = "Сохранено";
-      if (data.get("action") === "update_group") {
-        document.getElementById("record-title").textContent = data.get("name").trim();
-      }
     } catch (error) {
       if (pending) continue;
       status.textContent = "Не сохранено. " + (error.message || "Проверьте соединение и повторите изменение.");

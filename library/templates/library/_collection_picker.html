@@ -9,7 +9,7 @@
   <div class="picker-list">
     {% for collection in collections %}
     <button type="button" class="picked" data-pick-collection="{{ collection.pk }}">
-      <span><b>{{ collection.name }}</b><small>ID {{ collection.pk }} · {{ collection.technical_group.name|default:"Без группы" }}</small></span>
+      <span><b>{{ collection.name }}</b><small>ID {{ collection.pk }}</small></span>
     </button>
     {% endfor %}
     <p class="muted" role="status" hidden>По вашему запросу коллекций не найдено.</p>

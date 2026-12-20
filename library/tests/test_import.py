@@ -55,7 +55,6 @@ class MediaCase(TestCase):
         self.media = tempfile.mkdtemp()
         self.enterContext(override_settings(MEDIA_ROOT=self.media))
         self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
-        self.group = services.create_technical_group("Стандарт")
 
     def stored_files(self):
         return sorted(p.name for p in Path(self.media).rglob("*") if p.is_file())
@@ -153,7 +152,7 @@ class ImportModelServiceTests(MediaCase):
 class CreateProductServiceTests(MediaCase):
     def test_uploaded_file_becomes_a_model_named_after_the_product(self):
         """Сценарий: создать изделие, загрузив новый файл."""
-        collection = services.create_collection("Катакомбы", self.group.pk)
+        collection = services.create_collection("Катакомбы")
         original = box_stl()
 
         product = self.create_product(
@@ -221,9 +220,9 @@ class CreateProductServiceTests(MediaCase):
                     services.create_component(source=source, name="Люк")
         self.assertEqual(self.counts(), (0, 0, 0))
 
-    def test_product_can_join_collections_of_different_groups(self):
-        first = services.create_collection("Склеп", self.group.pk)
-        other = services.create_collection("Орбита", services.create_technical_group("Компакт").pk)
+    def test_product_can_join_collections(self):
+        first = services.create_collection("Склеп")
+        other = services.create_collection("Орбита")
         product = self.create_product(file_source(box_stl()), collection_ids=[first.pk, other.pk])
         self.assertCountEqual(product.collections.all(), [first, other])
 
@@ -401,7 +400,7 @@ class CreateProductPageTests(ImportPageCase):
         self.assertNotContains(page, 'id="import-cutter-field"')
 
     def test_new_product_shows_plain_model_name_without_collections(self):
-        services.create_collection("Склеп", self.group.pk)
+        services.create_collection("Склеп")
         model = self.import_model(name="Плита")
         selected = self.check(model_id=model.pk, trigger="import-model-id")
         self.assertContains(selected, "<span>Плита</span>")
@@ -411,8 +410,7 @@ class CreateProductPageTests(ImportPageCase):
             self.assertNotContains(response, "ID ")
         self.assertContains(self.check(box_stl()), "data-use-model")
 
-    def test_create_without_groups_or_collections(self):
-        services.delete_technical_group(self.group.pk)
+    def test_create_without_collections(self):
         self.save(box_stl(), name="Плита")
         product = Product.objects.get()
         self.assertFalse(product.collections.exists())

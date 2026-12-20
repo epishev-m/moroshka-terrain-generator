@@ -2,7 +2,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from library import services
-from library.models import CatalogType, Collection, TechnicalGroup
+from library.models import CatalogType, Collection
 
 from .test_models import make_model, make_component, make_product
 
@@ -12,11 +12,8 @@ PRODUCTS, MODELS, COMPONENTS = CatalogType.PRODUCTS, CatalogType.MODELS, Catalog
 class CatalogData(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.standard = TechnicalGroup.objects.create(name="Стандарт")
-        cls.compact = TechnicalGroup.objects.create(name="Компакт")
-        cls.large = TechnicalGroup.objects.create(name="Крупный")
-        cls.catacombs = Collection.objects.create(name="Катакомбы", technical_group=cls.standard)
-        cls.station = Collection.objects.create(name="Станция", technical_group=cls.compact)
+        cls.catacombs = Collection.objects.create(name="Катакомбы")
+        cls.station = Collection.objects.create(name="Станция")
 
         # Модель без ссылок, модель изделия, модели детали и выреза одного компонента.
         cls.blank = make_model("Заготовка пола")
@@ -50,27 +47,6 @@ class FindResourcesTests(CatalogData):
         self.assertFound([self.masonry], PRODUCTS, query="  КАМЕННАЯ   кл ")
         self.assertFound([self.armor, self.smooth], PRODUCTS, query="плит")
 
-    def test_two_groups_and_name_part(self):
-        """Сценарий: группы ограничивают изделия, для моделей и компонентов — только поиск."""
-        filters = dict(
-            technical_group_ids=[self.standard.pk, self.compact.pk],
-            query="к",
-        )
-        self.assertFound([self.masonry], PRODUCTS, **filters)
-        self.assertFound([self.ring, self.hatch], COMPONENTS, **filters)
-        self.assertFound([self.blank, self.part_model, self.cutter_model], MODELS, **filters)
-        self.assertFound(
-            [self.armor], PRODUCTS, technical_group_ids=[self.compact.pk, self.large.pk], query="бро"
-        )
-
-    def test_group_change_keeps_components(self):
-        """Сценарий: смена группы не меняет список компонентов."""
-        for group in (self.standard, self.compact):
-            with self.subTest(group.name):
-                self.assertFound(
-                    [self.hatch, self.ring], COMPONENTS, technical_group_ids=[group.pk]
-                )
-
     def test_collections_and_without_collection(self):
         self.assertFound([self.masonry], PRODUCTS, collection_ids=[self.catacombs.pk])
         self.assertFound([self.smooth], PRODUCTS, without_collection=True)
@@ -80,7 +56,7 @@ class FindResourcesTests(CatalogData):
         self.assertFound([self.hatch, self.ring], COMPONENTS, without_collection=True)
 
     def test_product_in_two_collections_is_listed_once(self):
-        second = Collection.objects.create(name="Орбита", technical_group=self.compact)
+        second = Collection.objects.create(name="Орбита")
         self.armor.collections.add(second)
         found = services.find_resources(PRODUCTS, collection_ids=[self.station.pk, second.pk])
         self.assertEqual([r.pk for r in found], [self.armor.pk])
@@ -188,7 +164,7 @@ class CatalogPageTests(CatalogData):
     def test_only_search_is_available_even_with_old_filter_urls(self):
         for kind, count in (("products", 3), ("models", 4), ("components", 2)):
             with self.subTest(kind):
-                response = self.open(type=kind, group=self.large.pk, collection="none")
+                response = self.open(type=kind, group=42, collection="none")
                 self.assertEqual(len(self.names(response)), count)
                 self.assertContains(response, 'name="q"')
                 self.assertNotContains(response, 'name="group"')

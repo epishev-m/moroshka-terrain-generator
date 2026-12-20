@@ -1,11 +1,10 @@
 <div class="usage-item">
   <dl class="facts aligned">
     <dt>Название</dt><dd>{{ linked.name }}</dd>
-    {% if product_link %}<dt>Группа</dt><dd>{{ linked.technical_group.name|default:"Без группы" }}</dd>{% endif %}
     {% if linked.description %}<dt>Описание</dt><dd>{{ linked.description|linebreaksbr }}</dd>{% endif %}
   </dl>
   <div class="actions">
     <a data-related-card class="button with-icon" href="{% url route %}?mode=view&amp;id={{ linked.pk }}" hx-boost="false">{% include "library/_icon.html" with icon="view" %}Открыть</a>
-    <button type="button" class="with-icon" {% if product_link %}data-remove-collection="{{ linked.name }}" data-confirm="unlink-collection-dialog"{% else %}data-dialog="unlink-{{ linked.pk }}"{% endif %}>{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" class="with-icon" data-remove-collection="{{ linked.name }}" data-confirm="unlink-collection-dialog">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
   </div>
 </div>

@@ -18,13 +18,12 @@ from django.views.decorators.http import require_POST
 import geometry
 
 from . import services
-from .models import CatalogType, Collection, Component, Product, StlModel, TechnicalGroup
+from .models import CatalogType, Collection, Component, Product, StlModel
 from .models import normalize_name
 from .services import DuplicateSTL, LibraryError, ModelSource
 
 
 ADMIN_SECTIONS = [
-    ("library:admin_groups", "Группы"),
     ("library:admin_collections", "Коллекции"),
 ]
 
@@ -338,7 +337,7 @@ def _card(request, resource, shown, draft=None, **context):
     """Карточка ресурса — окно поверх списка его типа, устроенное как окно импорта."""
     context = {
         **_catalog_context(resource.catalog_type),
-        "collections": Collection.objects.select_related("technical_group"),
+        "collections": Collection.objects.all(),
         "resource": resource,
         "back_url": _local_path(request.GET.get("back")),
         # Модель в окне просмотра: сама модель, модель изделия или деталь компонента.
@@ -631,10 +630,6 @@ def _admin(request, title, body, load, actions=None):
                 return redirect(destination)
             if not htmx:
                 return redirect(list_url)
-    unlink = request.method == "POST" and request.POST.get("action") == "unlink_collection"
-    if unlink:
-        mode = "view"
-        draft = request.POST if "name" in request.POST else None
     context = {
         **_catalog_nav(),
         "title": title,
@@ -649,20 +644,15 @@ def _admin(request, title, body, load, actions=None):
         "error": error,
         **load(mode, mode_id, normalize_name(query)),
     }
-    if unlink and draft and (record := context["record"]):
-        if draft.get("name") == record.name and draft.get("description") == record.description:
-            context["draft"] = None
     response = render(request, body if htmx else "library/admin_page.html", context)
     if htmx and request.method == "POST":
-        response["HX-Push-Url"] = "false" if error or unlink else list_url
+        response["HX-Push-Url"] = "false" if error else list_url
     return response
 
 
 def _with_cover(entries):
-    # Одно изделие с превью на каждую группу или коллекцию.
-    relation = "collections__technical_group" if entries.model is TechnicalGroup else "collections"
     cover = (
-        Product.objects.filter(model__isnull=False, **{relation: OuterRef("pk")})
+        Product.objects.filter(model__isnull=False, collections=OuterRef("pk"))
         .exclude(model__preview="")
         .order_by("name_normalized", "pk")
         .values("model_id")[:1]
@@ -674,50 +664,9 @@ def _with_cover(entries):
     return entries
 
 
-def admin_groups(request):
-    def load(mode, mode_id, query):
-        groups = TechnicalGroup.objects.annotate(
-            collection_count=Count("collections", distinct=True),
-            product_count=Count("collections__products", distinct=True),
-        )
-        related = []
-        record = None
-        if mode in ("view", "edit", "delete"):
-            record = groups.filter(pk=mode_id).first()
-            related = services.technical_group_dependencies(mode_id)
-        groups = groups.filter(name_normalized__contains=query)
-        return {
-            "groups": _with_cover(groups),
-            "record": record,
-            "related": related,
-            "linked_collections": record.collections.all() if record else [],
-        }
-
-    actions = {
-        "create": (
-            lambda post, pk: services.create_technical_group(
-                post.get("name"), post.get("description", "")
-            ),
-            "create",
-        ),
-        "update": (
-            lambda post, pk: services.update_technical_group(
-                pk, post.get("name"), post.get("description", "")
-            ),
-            "edit",
-        ),
-        "unlink_collection": (
-            lambda post, pk: services.unlink_collection(pk, post.get("collection_id")),
-            "view",
-        ),
-        "delete": (lambda post, pk: services.delete_technical_group(pk), "delete"),
-    }
-    return _admin(request, "Группы", "library/_admin_groups.html", load, actions)
-
-
 def admin_collections(request):
     def load(mode, mode_id, query):
-        collections = Collection.objects.select_related("technical_group").annotate(
+        collections = Collection.objects.annotate(
             product_count=Count("products")
         )
         related = []
@@ -728,26 +677,21 @@ def admin_collections(request):
         return {
             "collections": _with_cover(collections.filter(name_normalized__contains=query)),
             "record": record,
-            "groups": TechnicalGroup.objects.all(),
             "related": related,
         }
 
     actions = {
         "create": (
             lambda post, pk: services.create_collection(
-                post.get("name"), post.get("technical_group_id"), post.get("description", "")
+                post.get("name"), post.get("description", "")
             ),
             "create",
         ),
         "update": (
             lambda post, pk: services.update_collection(
-                pk, post.get("name"), post.get("technical_group_id"), post.get("description", "")
+                pk, post.get("name"), post.get("description", "")
             ),
             "edit",
-        ),
-        "unlink_collection": (
-            lambda post, pk: services.unlink_collection(_int(post.get("group_id")), pk),
-            "view",
         ),
         "delete": (lambda post, pk: services.delete_collection(pk), "delete"),
     }

@@ -45,25 +45,8 @@ class NamedModel(models.Model):
         super().save(*args, **kwargs)
 
 
-class TechnicalGroup(NamedModel):
-    description = models.TextField("описание", blank=True)
-
-    class Meta:
-        ordering = ["name_normalized", "id"]
-        verbose_name = "техническая группа"
-        verbose_name_plural = "технические группы"
-
-
 class Collection(NamedModel):
     description = models.TextField("описание", blank=True)
-    technical_group = models.ForeignKey(
-        TechnicalGroup,
-        on_delete=models.PROTECT,
-        related_name="collections",
-        null=True,
-        blank=True,
-        verbose_name="техническая группа",
-    )
 
     class Meta:
         ordering = ["name_normalized", "id"]
