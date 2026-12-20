@@ -7,10 +7,11 @@ import { createCamera, createRenderer, createScene, frame, modelMaterial, parseS
 const geometries = new Map();
 const loading = new Map();
 const wanted = new WeakMap();
+const solid = modelMaterial();
+// Вырез лежит внутри рабочей копии, поэтому рисуется без проверки глубины.
+const ghost = new THREE.MeshBasicMaterial({ color: 0xd3694f, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide });
 let renderer;
 let camera;
-let solid;
-let ghost;
 
 // Поворот вокруг осей X, Y, Z начала координат STL в этом порядке, затем смещение.
 export function placement(position, rotation) {
@@ -32,15 +33,12 @@ function load(url) {
   return loading.get(url);
 }
 
-// Все миниатюры рисует один WebGL-контекст: браузер ограничивает их число.
-function render(canvas, parts) {
-  renderer ??= createRenderer();
-  camera ??= createCamera();
-  solid ??= modelMaterial();
-  // Вырез лежит внутри рабочей копии, поэтому рисуется без проверки глубины.
-  ghost ??= new THREE.MeshBasicMaterial({ color: 0xd3694f, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide });
-  const { width, height } = canvas;
-  renderer.setSize(width, height, false);
+export function whenLoaded(parts) {
+  return Promise.all(parts.filter((part) => !geometries.has(part.url)).map((part) => load(part.url)));
+}
+
+// Части должны быть загружены.
+export function assemble(parts) {
   const group = new THREE.Group();
   for (const part of parts) {
     const mesh = new THREE.Mesh(geometries.get(part.url), part.ghost ? ghost : solid);
@@ -49,13 +47,27 @@ function render(canvas, parts) {
     mesh.matrix.copy(part.matrix);
     group.add(mesh);
   }
+  return group;
+}
+
+// Центрируется только кадр: размещение частей относительно друг друга не меняется.
+export function centre(group) {
   group.updateMatrixWorld(true);
   const boundingSphere = new THREE.Box3().setFromObject(group).getBoundingSphere(new THREE.Sphere());
-  // Центрируется только кадр: размещение частей относительно друг друга не меняется.
   group.position.copy(boundingSphere.center).negate();
+  return { object: group, boundingSphere };
+}
+
+// Все миниатюры рисует один WebGL-контекст: браузер ограничивает их число.
+function render(canvas, parts) {
+  renderer ??= createRenderer();
+  camera ??= createCamera();
+  const { width, height } = canvas;
+  renderer.setSize(width, height, false);
+  const subject = centre(assemble(parts));
   const scene = createScene(camera);
-  scene.add(group);
-  frame(camera, { boundingSphere }, width / height);
+  scene.add(subject.object);
+  frame(camera, subject, width / height);
   renderer.render(scene, camera);
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, width, height);
@@ -66,9 +78,8 @@ function render(canvas, parts) {
 export function draw(canvas, parts) {
   wanted.set(canvas, parts);
   canvas.parentElement?.classList.remove("failed");
-  const missing = parts.filter((part) => !geometries.has(part.url));
-  if (!missing.length) return render(canvas, parts);
-  Promise.all(missing.map((part) => load(part.url))).then(
+  if (parts.every((part) => geometries.has(part.url))) return render(canvas, parts);
+  whenLoaded(parts).then(
     () => {
       if (wanted.get(canvas) === parts) render(canvas, parts);
     },
