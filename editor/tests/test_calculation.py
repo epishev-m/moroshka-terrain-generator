@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -8,7 +9,7 @@ from django.urls import reverse
 
 import geometry
 from editor import calculation, services
-from editor.models import NodeState
+from editor.models import Flow, NodeState
 from library import services as library
 from library.tests.test_import import PNG, MediaCase, box_stl, problem_stl, stored
 
@@ -315,3 +316,159 @@ class CalculationPageTests(CalculationCase):
         self.assertEqual(self.client.post(reverse("editor:flow_run", args=[404])).status_code, 404)
         self.assertEqual(self.client.get(reverse("editor:flow_result", args=[other.pk, name])).status_code, 404)
         self.assertEqual(self.client.get(reverse("editor:flow_run", args=[self.flow.pk])).status_code, 405)
+
+
+class StartRunTests(CalculationCase):
+    def results(self):
+        return {path.stem for path in Path(self.media, "editor", "results").glob("*.stl")}
+
+    def output(self, node_id, flow=None):
+        return NodeState.objects.get(flow=flow or self.flow, node_id=node_id).output
+
+    def fork(self, second=None):
+        if not hasattr(self, "solid"):
+            self.solid = self.import_model(box_stl((10, 10, 10)), name="Замкнутая")
+            self.low = self.import_model(box_stl((10, 10, 4)), name="Низкая")
+        self.save(
+            start(),
+            model_node("a", "s", self.solid),
+            model_node("b", "a", second or self.low, (5, 0, 0)),
+            node("r", "result", "b"),
+            model_node("c", "a", self.low, (0, 5, 0)),
+            node("r2", "result", "c"),
+            start("s2", "Второй"),
+            model_node("d", "s2", self.solid),
+        )
+
+    def test_start_button_calculates_all_its_branches_and_no_other_start(self):
+        self.fork()
+        with mock.patch.object(calculation, "_spawn", lambda job: job()):
+            response = self.client.post(reverse("editor:flow_run", args=[self.flow.pk]), {"start": "s"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.kinds(),
+            {"s": "actual", "a": "actual", "b": "actual", "r": "actual", "c": "actual", "r2": "actual",
+             "s2": "preview", "d": "preview"},
+        )
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-5, -5, -5), (10, 5, 5)], atol=1e-4)
+        np.testing.assert_allclose(self.result_mesh("r2").bounds, [(-5, -5, -5), (5, 10, 5)], atol=1e-4)
+
+    def test_run_of_one_start_keeps_results_of_other_starts(self):
+        self.fork()
+        calculation.calculate(self.flow.pk, {"s2"})
+        before = self.output("d")
+        calculation.calculate(self.flow.pk, {"s"})
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        self.assertEqual(self.output("d"), before)
+
+    def test_common_part_of_branches_is_calculated_once(self):
+        self.fork()
+        with mock.patch.object(geometry, "place_model", wraps=geometry.place_model) as place:
+            calculation.calculate(self.flow.pk, {"s"})
+        self.assertEqual(place.call_count, 3)
+
+    def test_same_chain_in_another_start_is_calculated_once(self):
+        solid = self.import_model(box_stl((10, 10, 10)))
+        self.save(start(), model_node("a", "s", solid), start("s2", "Второй"), model_node("b", "s2", solid))
+        with mock.patch.object(geometry, "place_model", wraps=geometry.place_model) as place:
+            self.run_all()
+        self.assertEqual(place.call_count, 1)
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "s2": "actual", "b": "actual"})
+
+    def test_error_blocks_dependent_nodes_and_independent_branch_is_calculated(self):
+        opened = self.import_model(problem_stl("open_surface"), name="Открытая")
+        self.fork(second=opened)
+        calculation.calculate(self.flow.pk, {"s"})
+        states = self.states()
+        self.assertEqual(
+            self.kinds(),
+            {"s": "actual", "a": "actual", "b": "error", "r": "blocked", "c": "actual", "r2": "actual",
+             "s2": "preview", "d": "preview"},
+        )
+        self.assertIn("не замкнута", states["b"]["error"])
+        self.assertEqual(states["r2"]["size_mm"], [10, 15, 10])
+
+    def test_every_node_after_error_is_blocked(self):
+        opened = self.import_model(problem_stl("open_surface"), name="Открытая")
+        solid = self.import_model(box_stl((10, 10, 10)), name="Замкнутая")
+        self.save(
+            start(),
+            model_node("a", "s", solid),
+            model_node("b", "a", opened),
+            model_node("c", "b", solid, (5, 0, 0)),
+            node("r", "result", "c"),
+        )
+        self.run_all()
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "b": "error", "c": "blocked", "r": "blocked"})
+
+    def test_blocked_nodes_are_calculated_after_error_is_fixed(self):
+        opened = self.import_model(problem_stl("open_surface"), name="Открытая")
+        self.fork(second=opened)
+        calculation.calculate(self.flow.pk, {"s"})
+        self.fork()
+        calculation.calculate(self.flow.pk, {"s"})
+        self.assertEqual(self.kinds()["r"], "actual")
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-5, -5, -5), (10, 5, 5)], atol=1e-4)
+
+    def test_blocked_nodes_are_calculated_after_catalog_stl_is_fixed(self):
+        opened = self.import_model(problem_stl("open_surface"), name="Открытая")
+        self.fork(second=opened)
+        calculation.calculate(self.flow.pk, {"s"})
+        library.replace_stl(
+            opened.pk, library.check_stl(box_stl((10, 10, 6))), stl_name="fixed.stl", preview_png=PNG
+        )
+        self.assertEqual((self.kinds()["b"], self.kinds()["r"]), ("stale", "stale"))
+        calculation.calculate(self.flow.pk, {"s"})
+        self.assertEqual((self.kinds()["b"], self.kinds()["r"]), ("actual", "actual"))
+
+    def test_deleting_flow_deletes_its_results(self):
+        self.fork()
+        self.run_all()
+        self.assertEqual(len(self.results()), 3)
+        services.delete_flow(self.flow.pk)
+        self.assertEqual(self.results(), set())
+
+    def test_result_shared_with_another_flow_survives_deletion(self):
+        self.fork()
+        self.run_all()
+        other = services.create_flow("Стена")
+        services.save_graph(other.pk, graph(start(), model_node("x", "s", self.solid), node("y", "result", "x")))
+        calculation.calculate(other.pk)
+        other.refresh_from_db()
+        shared = self.output("x", other)
+        self.assertEqual(shared, self.output("a"))
+        services.delete_flow(self.flow.pk)
+        self.assertEqual(self.results(), {shared})
+        self.assertEqual(calculation.node_states(other)["y"]["size_mm"], [10, 10, 10])
+        self.assertIsNotNone(calculation.result_bytes(other.pk, "y"))
+        services.delete_flow(other.pk)
+        self.assertEqual(self.results(), set())
+
+    def test_recalculation_drops_replaced_results(self):
+        self.fork()
+        self.run_all()
+        kept = {self.output("a"), self.output("c")}
+        self.save(
+            start(),
+            model_node("a", "s", self.solid),
+            model_node("b", "a", self.low, (7, 0, 0)),
+            node("r", "result", "b"),
+            model_node("c", "a", self.low, (0, 5, 0)),
+            node("r2", "result", "c"),
+        )
+        self.run_all()
+        self.assertEqual(self.results(), kept | {self.output("b")})
+
+    def test_flow_deleted_during_calculation_leaves_no_results(self):
+        self.fork()
+
+        place_model = geometry.place_model
+
+        def place(*args):
+            if Flow.objects.filter(pk=self.flow.pk).exists():
+                services.delete_flow(self.flow.pk)
+            return place_model(*args)
+
+        with mock.patch.object(geometry, "place_model", side_effect=place):
+            calculation.calculate(self.flow.pk)
+        self.assertEqual(self.results(), set())

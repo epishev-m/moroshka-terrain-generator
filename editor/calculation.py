@@ -21,7 +21,7 @@ import geometry
 from library.models import StlModel
 
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START
+from .services import COMPONENT, MODEL, RESULT, START, discard_results, result_path
 
 logger = logging.getLogger(__name__)
 
@@ -111,14 +111,10 @@ def node_keys(graph):
     return keys
 
 
-def _path(output):
-    return f"editor/results/{output}.stl"
-
-
 def _read_output(output):
     if not output:
         return None
-    with default_storage.open(_path(output), "rb") as file:
+    with default_storage.open(result_path(output), "rb") as file:
         return file.read()
 
 
@@ -132,11 +128,11 @@ def _read_model(model_id):
 
 def _cached(key):
     # Файл без записи о законченном расчёте мог остаться недописанным.
-    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(_path(key))
+    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(result_path(key))
 
 
 def _store(key, stl_bytes):
-    path = _path(key)
+    path = result_path(key)
     if default_storage.exists(path):
         default_storage.delete(path)
     default_storage.save(path, ContentFile(stl_bytes))
@@ -171,6 +167,8 @@ def calculate(flow_id, targets=None):
         node["id"]: stored[node["id"]].output for node in order if _is_actual(stored.get(node["id"]), keys[node["id"]])
     }
     pending = [node for node in order if node["id"] not in outputs]
+    # Файлы прежних результатов пересчитываемых нод и файлы, чьё состояние записать не удалось.
+    orphans = {stored[node["id"]].output for node in pending if node["id"] in stored}
     with transaction.atomic():
         for node in pending:
             NodeState.objects.update_or_create(
@@ -195,6 +193,8 @@ def calculate(flow_id, targets=None):
                 fields.update(state=NodeState.ERROR, error="Расчёт не удался из-за внутренней ошибки.")
         # Запись могла исчезнуть вместе с флоу или уйти новому расчёту: чужое состояние не трогаем.
         NodeState.objects.filter(flow_id=flow_id, node_id=node["id"], key=key, state=NodeState.RUNNING).update(**fields)
+        orphans.add(fields.get("output", ""))
+    discard_results(orphans)
 
 
 def _result_url(flow_id, output):
@@ -242,7 +242,7 @@ def open_result(flow_id, output):
     """Файл результата флоу по ключу. Чужой или неизвестный ключ — NodeState.DoesNotExist."""
     if not NodeState.objects.filter(flow_id=flow_id, state=NodeState.DONE, output=output).exists():
         raise NodeState.DoesNotExist
-    return default_storage.open(_path(output), "rb")
+    return default_storage.open(result_path(output), "rb")
 
 
 def reset_interrupted():
