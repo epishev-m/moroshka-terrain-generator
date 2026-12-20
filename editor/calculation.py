@@ -19,9 +19,10 @@ from django.urls import reverse
 
 import geometry
 from library.models import StlModel
+from library.services import LibraryError
 
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START
+from .services import COMPONENT, MODEL, RESULT, START, discard_results, resolve_instance, result_path
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,30 @@ def _run_model(working, params, read):
     return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
 
 
+def _instance(params):
+    try:
+        return resolve_instance(params)
+    except LibraryError as error:
+        raise CalculationError(error.message) from None
+
+
+def _instance_models(params):
+    try:
+        instance = _instance(params)
+    except CalculationError:
+        return [None, None]
+    return [instance.base.pk, instance.cutter and instance.cutter.pk]
+
+
 def _run_component(working, params, read):
-    raise CalculationError("Расчёт ноды «Компонент» пока недоступен.")
+    instance = _instance(params)
+    return geometry.place_component(
+        working,
+        read(instance.base.pk),
+        read(instance.cutter.pk) if instance.cutter else None,
+        params["position"],
+        params["rotation"],
+    )
 
 
 OPERATIONS = {
@@ -73,7 +96,17 @@ OPERATIONS = {
         settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
         run=_run_model,
     ),
-    COMPONENT: Operation(settings=lambda params: params, run=_run_component),
+    COMPONENT: Operation(
+        reads=_instance_models,
+        settings=lambda params: {
+            "component_id": params["component_id"],
+            "cut": params["cut"],
+            "cut_model_id": params["cut_model_id"],
+            "position": _vector(params["position"]),
+            "rotation": _vector(params["rotation"]),
+        },
+        run=_run_component,
+    ),
 }
 
 
@@ -111,14 +144,10 @@ def node_keys(graph):
     return keys
 
 
-def _path(output):
-    return f"editor/results/{output}.stl"
-
-
 def _read_output(output):
     if not output:
         return None
-    with default_storage.open(_path(output), "rb") as file:
+    with default_storage.open(result_path(output), "rb") as file:
         return file.read()
 
 
@@ -132,11 +161,11 @@ def _read_model(model_id):
 
 def _cached(key):
     # Файл без записи о законченном расчёте мог остаться недописанным.
-    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(_path(key))
+    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(result_path(key))
 
 
 def _store(key, stl_bytes):
-    path = _path(key)
+    path = result_path(key)
     if default_storage.exists(path):
         default_storage.delete(path)
     default_storage.save(path, ContentFile(stl_bytes))
@@ -171,6 +200,8 @@ def calculate(flow_id, targets=None):
         node["id"]: stored[node["id"]].output for node in order if _is_actual(stored.get(node["id"]), keys[node["id"]])
     }
     pending = [node for node in order if node["id"] not in outputs]
+    # Файлы прежних результатов пересчитываемых нод и файлы, чьё состояние записать не удалось.
+    orphans = {stored[node["id"]].output for node in pending if node["id"] in stored}
     with transaction.atomic():
         for node in pending:
             NodeState.objects.update_or_create(
@@ -195,6 +226,8 @@ def calculate(flow_id, targets=None):
                 fields.update(state=NodeState.ERROR, error="Расчёт не удался из-за внутренней ошибки.")
         # Запись могла исчезнуть вместе с флоу или уйти новому расчёту: чужое состояние не трогаем.
         NodeState.objects.filter(flow_id=flow_id, node_id=node["id"], key=key, state=NodeState.RUNNING).update(**fields)
+        orphans.add(fields.get("output", ""))
+    discard_results(orphans)
 
 
 def _result_url(flow_id, output):
@@ -242,7 +275,7 @@ def open_result(flow_id, output):
     """Файл результата флоу по ключу. Чужой или неизвестный ключ — NodeState.DoesNotExist."""
     if not NodeState.objects.filter(flow_id=flow_id, state=NodeState.DONE, output=output).exists():
         raise NodeState.DoesNotExist
-    return default_storage.open(_path(output), "rb")
+    return default_storage.open(result_path(output), "rb")
 
 
 def reset_interrupted():

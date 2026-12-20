@@ -72,7 +72,7 @@ const graph = JSON.parse(document.getElementById("flow-graph").textContent);
 graph.nodes ??= [];
 graph.view ??= null;
 const catalog = JSON.parse(document.getElementById("flow-catalog").textContent);
-const saved = JSON.parse(document.getElementById("flow-saved").textContent);
+const savedModels = JSON.parse(document.getElementById("flow-saved").textContent);
 
 let view = graph.view ?? { x: 0, y: 0, scale: 1 };
 let drag = null;
@@ -165,7 +165,7 @@ function chainParts(node, last = true) {
 
 // Состояния расчёта приходят с сервера и в граф не входят.
 const statesBox = document.getElementById("flow-states");
-const STATE_TEXTS = { running: "Расчёт…", actual: "Рассчитано", stale: "Требуется пересчёт", blocked: "Ошибка входа" };
+const STATE_TEXTS = { running: "Расчёт…", actual: "Рассчитано", stale: "Требуется пересчёт", blocked: "Заблокировано ошибкой входа" };
 const ORIGIN = placement([0, 0, 0], [0, 0, 0]);
 let states = {};
 let calculated = {};
@@ -255,16 +255,32 @@ function showStates() {
 statesBox.addEventListener("htmx:afterSwap", readStates);
 
 // Расчёт идёт по сохранённому графу, поэтому запуск ждёт автосохранения.
-document.getElementById("run").addEventListener("htmx:confirm", async (event) => {
-  event.preventDefault();
+const runButton = document.getElementById("run");
+
+async function saved(refusal = "Граф не сохранён, запуск невозможен") {
   clearTimeout(saveTimer);
   while ((dirty || sending) && !saveState.classList.contains("failed")) {
     await send();
     if (sending) await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  if (dirty || saveState.classList.contains("failed")) return toast("Граф не сохранён, запуск невозможен");
-  event.detail.issueRequest(true);
+  if (!dirty && !saveState.classList.contains("failed")) return true;
+  toast(refusal);
+  return false;
+}
+
+runButton.addEventListener("htmx:confirm", async (event) => {
+  event.preventDefault();
+  if (await saved()) event.detail.issueRequest(true);
 });
+
+async function runStart(node) {
+  if (!(await saved())) return;
+  htmx.ajax("POST", runButton.getAttribute("hx-post"), {
+    target: "#flow-states",
+    values: { start: node.id },
+    headers: { "X-CSRFToken": board.dataset.csrf },
+  });
+}
 
 const duplicates = new Map();
 const publishing = new Set();
@@ -296,7 +312,7 @@ function resultBody(node) {
   const { model_name, model_description, saved_model } = node.params;
   const text = (key, title, value, limit) =>
     `<label class="field"><span>${title}</span><input type="text" data-text="${key}" value="${esc(value)}"${limit ? ` maxlength="${limit}"` : ""}></label>`;
-  const model = saved[saved_model];
+  const model = savedModels[saved_model];
   const link = model
     ? `<p class="muted">Сохранено в каталог: <a href="${esc(model.page)}" target="_blank">${esc(model.name)}</a></p>`
     : "";
@@ -310,15 +326,6 @@ function resultBody(node) {
     : "";
   return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}${link}
 <button type="button" class="primary publish" data-act="publish"${off}>Сохранить в каталог</button>${choice}`;
-}
-
-async function flushed() {
-  clearTimeout(saveTimer);
-  while ((dirty || sending) && !saveState.classList.contains("failed")) {
-    await send();
-    if (sending) await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return !dirty && !saveState.classList.contains("failed");
 }
 
 // Ссылка на сохранённую модель не шаг истории: отмена и повтор её не снимают.
@@ -337,7 +344,7 @@ async function publish(nodeId, separate) {
   let response;
   let answer;
   try {
-    if (!(await flushed())) return toast("Граф не сохранён, сохранение в каталог невозможно");
+    if (!(await saved("Граф не сохранён, сохранение в каталог невозможно"))) return;
     const node = find(nodeId);
     if (!node || !hasGeometry(node)) return toast("Сохранить можно только актуальный результат");
     const data = new FormData();
@@ -363,7 +370,7 @@ async function publish(nodeId, separate) {
   }
   if (!response.ok || !answer?.model) return toast(answer?.error ?? "Не удалось сохранить результат в каталог");
   duplicates.delete(nodeId);
-  saved[answer.model.id] = answer.model;
+  savedModels[answer.model.id] = answer.model;
   node.params.saved_model = answer.model.id;
   keepSaved(nodeId, answer.model.id);
   paint();
@@ -494,9 +501,13 @@ function card(node) {
   const fold = type.folds
     ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
     : "";
+  const run =
+    node.type === "start"
+      ? '<button type="button" data-act="run" title="Запустить ветки старта" aria-label="Запустить ветки старта">▶</button>'
+      : "";
   const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>${footer(node)}` : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
-${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
+${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
 }
 
 function paint() {
@@ -839,6 +850,7 @@ board.addEventListener("click", (event) => {
   if (button.id === "fit") return fit();
   if (button.dataset.act?.startsWith("publish")) return publish(owner(button).id, button.dataset.act === "publish-separate");
   if (button.dataset.act === "fold") return fold(owner(button));
+  if (button.dataset.act === "run") return runStart(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
 });
 
