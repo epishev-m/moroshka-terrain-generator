@@ -23,7 +23,17 @@ NODE_TYPES = {
 
 
 def _new_graph():
-    start = {"id": uuid.uuid4().hex, "type": START, "x": 0, "y": 0, "input": None, "params": {"name": "Старт"}}
+    start = {
+        "id": uuid.uuid4().hex,
+        "type": START,
+        "x": 0,
+        "y": 0,
+        "input": None,
+        "collapsed": False,
+        "hidden": [],
+        "open": [],
+        "params": {"name": "Старт"},
+    }
     return {"view": None, "nodes": [start]}
 
 
@@ -40,6 +50,17 @@ def _check_view(view):
         raise LibraryError("Масштаб холста должен быть больше нуля.")
 
 
+def _check_display(node):
+    # Графы, сохранённые до появления этих полей, остаются допустимыми.
+    if not isinstance(node.get("collapsed", False), bool):
+        raise LibraryError("Свёрнутость ноды записана неверно.")
+    for key in ("hidden", "open"):
+        blocks = node.get(key, [])
+        named = isinstance(blocks, list) and all(isinstance(block, str) and block for block in blocks)
+        if not named or len(set(blocks)) != len(blocks):
+            raise LibraryError("Блоки ноды записаны неверно.")
+
+
 def _check_node(node):
     if not isinstance(node, dict):
         raise LibraryError("Нода записана неверно.")
@@ -52,6 +73,7 @@ def _check_node(node):
     source = node.get("input")
     if source is not None and not isinstance(source, str):
         raise LibraryError("Вход ноды принимает одну связь.")
+    _check_display(node)
     params = node.get("params")
     if not isinstance(params, dict):
         raise LibraryError("Параметры ноды записаны неверно.")

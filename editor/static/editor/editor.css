@@ -5,6 +5,7 @@
 .flow-page { display: flex; flex-direction: column; height: 100vh; }
 .flow-bar { display: flex; align-items: center; gap: 14px; padding: 12px 76px 12px 20px; border-bottom: 1px solid var(--border); }
 .flow-bar h1 { margin: 0; font-size: 20px; min-width: 0; overflow-wrap: anywhere; }
+#save-state { flex: 1; }
 #save-state.failed { color: var(--alert-text); }
 
 #board { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(var(--art-dot) 1px, transparent 1.4px) 0 0 / 20px 20px, var(--art); touch-action: none; user-select: none; cursor: grab; }
@@ -22,6 +23,9 @@
 .node .head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node .head button { padding: 4px 6px; background: transparent; border-color: transparent; color: inherit; }
 .node .head button:hover { background: #87b89055; }
+.node .pad { padding: 10px 13px; }
+.node .pad:empty { display: none; }
+.node summary { padding: 6px 0; font-weight: 550; cursor: pointer; }
 .node .port { position: absolute; top: 23px; z-index: 1; width: 15px; height: 15px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; outline: 1px solid var(--brand); background: var(--brand); transform: translateY(-50%); cursor: crosshair; }
 .node .port.out { right: -8px; }
 .node .port.in { left: -8px; }

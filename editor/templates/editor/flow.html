@@ -8,6 +8,8 @@
     <a class="button" href="{% url 'editor:flows' %}">← Генерация</a>
     <h1>{{ flow.name }}</h1>
     <small id="save-state" role="status">✓ Сохранено</small>
+    <button type="button" id="undo" title="Отменить" aria-label="Отменить" disabled>↶</button>
+    <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled>↷</button>
   </header>
   <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-csrf="{{ csrf_token }}">
     <div id="world"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>

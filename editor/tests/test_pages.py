@@ -113,6 +113,20 @@ class AutosaveTests(TestCase):
         self.assertEqual(json.loads(parse_graph(page)), sent)
         self.assertContains(page, f'data-save-url="{self.url}"')
 
+    def test_collapsed_state_and_block_visibility_survive_reopen(self):
+        folded = self.result(self.start["id"]) | {"collapsed": True, "hidden": ["rot"], "open": ["pos"]}
+        sent = {"view": None, "nodes": [self.start, folded]}
+        self.assertEqual(self.send(sent).status_code, 200)
+        page = self.client.get(reverse("editor:flow", args=[self.flow.pk]))
+        self.assertEqual(json.loads(parse_graph(page))["nodes"][1], folded)
+
+    def test_canvas_page_offers_undo_and_redo(self):
+        page = self.client.get(reverse("editor:flow", args=[self.flow.pk]))
+        self.assertContains(page, 'id="undo"')
+        self.assertContains(page, 'id="redo"')
+        self.assertContains(page, "Отменить")
+        self.assertContains(page, "Повторить")
+
     def test_invalid_graph_is_refused_with_reason(self):
         before = self.flow.graph
         loop = {"view": None, "nodes": [self.start, self.result("r")]}

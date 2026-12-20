@@ -113,3 +113,36 @@ class GraphTests(TestCase):
         looped = graph(node("a", "result", "c"), node("b", "result", "a"), node("c", "result", "b"))
         with self.assertRaisesMessage(LibraryError, "цикл"):
             services.save_graph(flow.pk, looped)
+
+
+class NodeDisplayTests(TestCase):
+    def test_collapsed_state_and_block_lists_are_stored_and_returned(self):
+        flow = services.create_flow("Пол")
+        shown = node("a", "result", "s") | {"collapsed": True, "hidden": ["rot"], "open": ["pos", "scale"]}
+        plain = node("b", "result", "s") | {"collapsed": False, "hidden": [], "open": []}
+        sent = graph(start(), shown, plain, node("old", "result"))
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_new_start_is_expanded_with_no_hidden_or_open_blocks(self):
+        (first,) = services.create_flow("Пол").graph["nodes"]
+        self.assertEqual((first["collapsed"], first["hidden"], first["open"]), (False, [], []))
+
+    def test_malformed_display_state_is_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "свёрнутость не флажок": {"collapsed": 1},
+            "скрытые блоки не список": {"hidden": "pos"},
+            "раскрытые блоки не список": {"open": {"pos": True}},
+            "блок не строка": {"hidden": [3]},
+            "пустое имя блока": {"open": [""]},
+            "блок повторяется": {"hidden": ["pos", "pos"]},
+        }
+        for label, display in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), node("a", "result", "s") | display))
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
