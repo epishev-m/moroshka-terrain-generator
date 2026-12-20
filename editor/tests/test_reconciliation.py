@@ -74,7 +74,7 @@ class StaleResultTests(ReconciliationCase):
         kinds = self.kinds()
         self.assertEqual([kinds[key] for key in ("a", "r", "b", "r2")], ["stale"] * 4)
         self.assertEqual([kinds[key] for key in ("s", "s2", "d", "r3")], ["actual"] * 4)
-        self.assertEqual(saving.save_result(self.flow.pk, "r3", preview_png=PNG).name, "Паз")
+        self.assertEqual(saving.save_result(self.flow.pk, "r3", preview_png=PNG).model.name, "Паз")
 
     def test_base_change_makes_branches_with_instances_stale(self):
         self.save_branches()
@@ -115,7 +115,7 @@ class StaleResultTests(ReconciliationCase):
             library.update_model(model.pk, name=model.name + " новый")
         library.update_component(self.hatch.pk, name="Люк круглый", description="Описание")
         self.assertEqual(set(self.kinds().values()), {"actual"})
-        self.assertEqual(saving.save_result(self.flow.pk, "r", preview_png=PNG).name, "Пол с люком")
+        self.assertEqual(saving.save_result(self.flow.pk, "r", preview_png=PNG).model.name, "Пол с люком")
 
 
 class LostReferenceTests(ReconciliationCase):
@@ -230,7 +230,7 @@ class BaseTests(ReconciliationCase):
         self.run_all()
         kinds = self.kinds()
         self.assertEqual([kinds[key] for key in ("c", "r", "d", "r2")], ["error", "blocked", "actual", "actual"])
-        self.assertEqual(saving.save_result(self.flow.pk, "r2", preview_png=PNG).name, "Паз отдельно")
+        self.assertEqual(saving.save_result(self.flow.pk, "r2", preview_png=PNG).model.name, "Паз отдельно")
 
     def test_catalog_stl_stays_byte_for_byte_through_reconciliation(self):
         models = (self.floor, self.part, self.cutout, self.slot)
