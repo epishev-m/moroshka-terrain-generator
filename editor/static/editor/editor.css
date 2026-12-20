@@ -60,3 +60,18 @@
 .node .publish { width: 100%; margin-top: 6px; }
 .node p.duplicate { margin-top: 8px; color: var(--alert-text); }
 #component-form input[type=search] { width: 100%; margin-bottom: 12px; }
+.node .art { cursor: pointer; }
+.node .art button { position: absolute; top: 6px; right: 6px; padding: 1px 7px; }
+
+.step-view { width: min(980px, calc(100vw - 32px)); }
+.step-view .step-modes { margin-top: 14px; }
+.step-view .step-modes button[aria-pressed=true] { background: #22664e; color: white; border-color: transparent; }
+.step-view .viewer { flex: 1 1 auto; aspect-ratio: auto; height: clamp(260px, 58vh, 680px); min-height: 200px; margin: 12px 0; }
+.step-view.full { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+.step-view.full .viewer { height: auto; }
+/* Окно разворачивается целиком, вместе с режимами «До» и «После». */
+.step-view .viewer-fullscreen { display: none; }
+.step-view .step-kind { position: absolute; top: 10px; left: 10px; z-index: 1; padding: 3px 9px; border-radius: 6px; background: var(--surface); }
+.step-view .step-kind:empty { display: none; }
+.step-view .viewer[data-kind=preview] { outline: 2px dashed var(--muted); outline-offset: -2px; }
+.step-view .step-note { margin-right: auto; }

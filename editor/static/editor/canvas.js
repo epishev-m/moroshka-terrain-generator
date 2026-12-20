@@ -2,6 +2,7 @@
 
 import { setupPicker } from "../library/picker.js";
 import { draw, placement, snapshot } from "./preview.js";
+import { openStep, refreshStep } from "./step-view.js";
 
 const board = document.getElementById("board");
 const world = document.getElementById("world");
@@ -200,7 +201,21 @@ function thumb(node) {
   if (!resultParts(node).length) return "";
   const exact = status(node).state === "actual";
   const title = exact ? "Рассчитанная геометрия" : "Предварительный вид";
-  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas>${exact ? "" : "<small>Предварительный вид</small>"}</div>`;
+  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas>${exact ? "" : "<small>Предварительный вид</small>"}<button type="button" data-act="view" title="Открыть просмотр" aria-label="Открыть просмотр">⛶</button></div>`;
+}
+
+function stepSide(node, last) {
+  if (!node) return { parts: [], exact: false };
+  const exact = status(node).state === "actual";
+  return { parts: exact ? resultParts(node) : chainParts(node, last), exact };
+}
+
+// Окно читает шаг заново при каждом обновлении состояний: расчёт может закончиться, пока оно открыто.
+function viewStep({ id }) {
+  openStep(() => {
+    const node = find(id);
+    return node && { title: label(node), before: stepSide(find(node.input), false), after: stepSide(node, true) };
+  });
 }
 
 function drawThumbs() {
@@ -251,6 +266,7 @@ function showStates() {
   }
   lines();
   drawThumbs();
+  refreshStep();
 }
 
 statesBox.addEventListener("htmx:afterSwap", readStates);
@@ -845,6 +861,8 @@ board.addEventListener(
 board.addEventListener("click", (event) => {
   const path = event.target.closest("path[data-dest]");
   if (path) return disconnect(find(path.dataset.dest));
+  const art = event.target.closest(".node .art");
+  if (art) return viewStep(owner(art));
   const button = event.target.closest("button");
   if (!button) return;
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
@@ -936,6 +954,7 @@ componentForm.addEventListener("submit", (event) => event.preventDefault());
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") menu.hidden = true;
   if (!(event.ctrlKey || event.metaKey) || event.target.matches?.("input, select, textarea")) return;
+  if (document.querySelector("dialog[open]")) return;
   if (event.code !== "KeyZ" && event.code !== "KeyY") return;
   event.preventDefault();
   if (event.code === "KeyY" || event.shiftKey) historyStep(redo, undo);
