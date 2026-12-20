@@ -22,7 +22,7 @@ from library.models import StlModel
 from library.services import LibraryError
 
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START, discard_results, resolve_instance, result_path
+from .services import COMPONENT, MODEL, RESULT, START, NoBase, discard_results, resolve_instance, result_path
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +37,15 @@ ERROR = "error"
 BLOCKED = "blocked"
 
 
+MODEL_LOST = "Модель удалена из каталога. Выберите заново."
+
+
 class CalculationError(Exception):
-    """Ноду нельзя рассчитать. Текст показывается оператору в ноде."""
+    """Ноду нельзя рассчитать. Текст показывается оператору в ноде, link ведёт к ресурсу, где ошибку устраняют."""
+
+    def __init__(self, message, link=None):
+        super().__init__(message)
+        self.link = link
 
 
 @dataclass(frozen=True)
@@ -49,6 +56,8 @@ class Operation:
     settings: Callable = lambda params: None
     # run(working, params, read) возвращает байты STL или None для пустой копии.
     run: Callable = lambda working, params, read: working
+    # Сверка ссылок ноды с каталогом: бросает CalculationError. Нода без выбора ошибкой каталога не считается.
+    check: Callable = lambda params: None
     reports: bool = False
 
 
@@ -62,9 +71,16 @@ def _run_model(working, params, read):
     return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
 
 
+def _check_model(params):
+    if params["model_id"] is not None and not StlModel.objects.filter(pk=params["model_id"]).exists():
+        raise CalculationError(MODEL_LOST)
+
+
 def _instance(params):
     try:
         return resolve_instance(params)
+    except NoBase as error:
+        raise CalculationError(error.message, error.component.get_absolute_url()) from None
     except LibraryError as error:
         raise CalculationError(error.message) from None
 
@@ -75,6 +91,11 @@ def _instance_models(params):
     except CalculationError:
         return [None, None]
     return [instance.base.pk, instance.cutter and instance.cutter.pk]
+
+
+def _check_component(params):
+    if params["component_id"] is not None:
+        _instance(params)
 
 
 def _run_component(working, params, read):
@@ -95,6 +116,7 @@ OPERATIONS = {
         reads=lambda params: [params["model_id"]],
         settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
         run=_run_model,
+        check=_check_model,
     ),
     COMPONENT: Operation(
         reads=_instance_models,
@@ -106,6 +128,7 @@ OPERATIONS = {
             "rotation": _vector(params["rotation"]),
         },
         run=_run_component,
+        check=_check_component,
     ),
 }
 
@@ -154,7 +177,7 @@ def _read_output(output):
 def _read_model(model_id):
     model = StlModel.objects.filter(pk=model_id).first()
     if model is None:
-        raise CalculationError("Модель удалена из каталога. Выберите заново.")
+        raise CalculationError(MODEL_LOST)
     with model.stl.open("rb") as file:
         return file.read()
 
@@ -234,11 +257,39 @@ def _result_url(flow_id, output):
     return reverse("editor:flow_result", args=[flow_id, output]) if output else None
 
 
-def _shown(flow_id, state, key):
+def _catalog_errors(graph):
+    errors = {}
+    for node in graph["nodes"]:
+        try:
+            OPERATIONS[node["type"]].check(node["params"])
+        except CalculationError as error:
+            errors[node["id"]] = error
+    return errors
+
+
+def _after(graph, sources):
+    """Ноды, у которых выше по цепочке есть нода из sources."""
+    inputs = {node["id"]: node.get("input") for node in graph["nodes"]}
+    found = set()
+    for node_id in inputs:
+        source = inputs[node_id]
+        while source is not None and source not in sources:
+            source = inputs.get(source)
+        if source is not None:
+            found.add(node_id)
+    return found
+
+
+def _shown(flow_id, state, key, error=None, halted=False):
+    if state is not None and state.state == NodeState.RUNNING:
+        return {"state": RUNNING}
+    if error is not None:
+        shown = {"state": ERROR, "error": str(error), "url": None}
+        return shown | {"link": error.link} if error.link else shown
+    if halted:
+        return {"state": BLOCKED}
     if state is None:
         return {"state": PREVIEW}
-    if state.state == NodeState.RUNNING:
-        return {"state": RUNNING}
     if state.state == NodeState.INTERRUPTED or state.key != key:
         return {"state": STALE}
     if state.state == NodeState.BLOCKED:
@@ -253,11 +304,18 @@ def _shown(flow_id, state, key):
 
 
 def node_states(flow):
-    """Состояние каждой ноды графа для показа: сохранённый расчёт, сверенный с текущими ключами."""
+    """Состояние каждой ноды графа для показа: сохранённый расчёт, сверенный с текущим каталогом.
+
+    Ошибка ссылки на каталог видна сразу, без запуска, и блокирует ноды ниже по ветке.
+    """
     keys = node_keys(flow.graph)
     stored = {state.node_id: state for state in flow.node_states.all()}
+    errors = _catalog_errors(flow.graph)
+    halted = _after(flow.graph, errors)
     return {
-        node["id"]: _shown(flow.pk, stored.get(node["id"]), keys.get(node["id"]))
+        node["id"]: _shown(
+            flow.pk, stored.get(node["id"]), keys.get(node["id"]), errors.get(node["id"]), node["id"] in halted
+        )
         for node in flow.graph["nodes"]
     }
 

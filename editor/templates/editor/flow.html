@@ -6,7 +6,7 @@
 <script type="importmap">
 {"imports": {
   "three": "{% static 'library/three/three.module.min.js' %}",
-  "{% static 'library/viewer.js' %}": "{% static 'library/viewer.js' %}?v=3"
+  "{% static 'library/viewer.js' %}": "{% static 'library/viewer.js' %}?v=4"
 }}
 </script>
 {% endblock %}
@@ -43,6 +43,23 @@
       <input type="search" id="component-query" name="q" placeholder="Поиск по названию" aria-label="Поиск компонента по названию">
     </form>
     <div id="component-results" class="picker-list"></div>
+  </dialog>
+  <dialog id="step-dialog" class="window step-view" aria-labelledby="step-title">
+    <div class="row">
+      <h2 id="step-title"></h2>
+      <button type="button" class="icon-button" title="Развернуть" aria-label="Развернуть" data-expand>⛶</button>
+      <button type="button" class="icon-button" title="Закрыть" aria-label="Закрыть" data-close>{% include "library/_icon.html" with icon="cancel" %}</button>
+    </div>
+    <div class="row step-modes">
+      <button type="button" data-mode="before" aria-pressed="false">До</button>
+      <button type="button" data-mode="after" aria-pressed="true">После</button>
+      <small>Потяните для вращения · Колесо меняет масштаб</small>
+    </div>
+    <div class="viewer"><small class="step-kind"></small></div>
+    <div class="row">
+      <small class="step-note" role="status"></small>
+      <button type="button" data-close>Закрыть</button>
+    </div>
   </dialog>
 </main>
 {{ flow.graph|json_script:"flow-graph" }}
