@@ -2,7 +2,9 @@ from django.test import TestCase
 
 from editor import services
 from editor.models import Flow
+from library import services as library
 from library.services import LibraryError
+from library.tests.test_models import make_model
 
 
 class FlowTests(TestCase):
@@ -113,3 +115,66 @@ class GraphTests(TestCase):
         looped = graph(node("a", "result", "c"), node("b", "result", "a"), node("c", "result", "b"))
         with self.assertRaisesMessage(LibraryError, "цикл"):
             services.save_graph(flow.pk, looped)
+
+
+def model(node_id, source=None, **params):
+    return node(node_id, "model", source, **{"model_id": None, "position": [0, 0, 0], "rotation": [0, 0, 0]} | params)
+
+
+class ModelNodeTests(TestCase):
+    def test_model_is_accepted_at_start_middle_and_end_of_chain(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            model("a", "s", model_id=7),
+            model("b", "a", model_id=7, position=[10, -2.5, 0], rotation=[90, 0, 45.5]),
+            model("c", "b"),
+            node("r", "result", "b"),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_invalid_model_params_are_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "нет положения": node("a", "model", model_id=None, rotation=[0, 0, 0]),
+            "нет поворота": node("a", "model", model_id=None, position=[0, 0, 0]),
+            "нет ссылки на модель": node("a", "model", position=[0, 0, 0], rotation=[0, 0, 0]),
+            "две координаты": model("a", position=[0, 0]),
+            "четыре угла": model("a", rotation=[0, 0, 0, 0]),
+            "положение не список": model("a", position={"x": 0, "y": 0, "z": 0}),
+            "координата строкой": model("a", position=[0, "1", 0]),
+            "бесконечный угол": model("a", rotation=[0, float("inf"), 0]),
+            "угол флажком": model("a", rotation=[0, True, 0]),
+            "идентификатор строкой": model("a", model_id="7"),
+            "дробный идентификатор": model("a", model_id=7.5),
+            "идентификатор флажком": model("a", model_id=True),
+            "нулевой идентификатор": model("a", model_id=0),
+        }
+        for label, broken in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), broken))
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
+
+    def test_flow_does_not_block_deleting_its_model(self):
+        flow = services.create_flow("Пол")
+        plate = make_model("Плита")
+        sent = graph(start(), model("a", "s", model_id=plate.pk, position=[1, 2, 3]))
+        services.save_graph(flow.pk, sent)
+        library.delete_model(plate.pk)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+        services.save_graph(flow.pk, sent)
+
+    def test_catalog_models_describe_only_models_that_still_exist(self):
+        plate = make_model("Плита")
+        gone = make_model("Стена")
+        sent = graph(start(), model("a", "s", model_id=plate.pk), model("b", "a", model_id=gone.pk), model("c", "b"))
+        library.delete_model(gone.pk)
+        self.assertEqual(
+            services.catalog_models(sent), {str(plate.pk): {"name": "Плита", "url": plate.viewer_url}}
+        )

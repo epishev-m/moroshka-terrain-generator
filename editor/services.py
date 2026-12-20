@@ -9,16 +9,19 @@ import uuid
 
 from django.db import transaction
 
+from library.models import StlModel
 from library.services import LibraryError, clean_name
 
 from .models import Flow
 
 START = "start"
 RESULT = "result"
+MODEL = "model"
 
 NODE_TYPES = {
     START: {"input": False, "output": True},
     RESULT: {"input": True, "output": False},
+    MODEL: {"input": True, "output": True},
 }
 
 
@@ -40,6 +43,27 @@ def _check_view(view):
         raise LibraryError("Масштаб холста должен быть больше нуля.")
 
 
+def _is_vector(value):
+    return isinstance(value, list) and len(value) == 3 and all(_is_number(item) for item in value)
+
+
+def _is_reference(value):
+    return value is None or (isinstance(value, int) and not isinstance(value, bool) and value > 0)
+
+
+def _check_placement(params):
+    if not _is_vector(params.get("position")):
+        raise LibraryError("Положение задаётся тремя числами в миллиметрах.")
+    if not _is_vector(params.get("rotation")):
+        raise LibraryError("Поворот задаётся тремя углами в градусах.")
+
+
+def _check_model(params):
+    if "model_id" not in params or not _is_reference(params["model_id"]):
+        raise LibraryError("Ссылка ноды на модель записана неверно.")
+    _check_placement(params)
+
+
 def _check_node(node):
     if not isinstance(node, dict):
         raise LibraryError("Нода записана неверно.")
@@ -57,6 +81,8 @@ def _check_node(node):
         raise LibraryError("Параметры ноды записаны неверно.")
     if node["type"] == START and not (isinstance(params.get("name"), str) and params["name"].strip()):
         raise LibraryError("Укажите имя старта.")
+    if node["type"] == MODEL:
+        _check_model(params)
 
 
 def _check_links(nodes):
@@ -92,6 +118,13 @@ def check_graph(graph):
     for node in graph["nodes"]:
         _check_node(node)
     _check_links(graph["nodes"])
+
+
+def catalog_models(graph):
+    """Модели каталога, на которые ссылаются ноды. Удалённых моделей в ответе нет."""
+    ids = {node["params"].get("model_id") for node in graph.get("nodes", []) if node["type"] == MODEL}
+    found = StlModel.objects.filter(pk__in=ids - {None})
+    return {str(model.pk): {"name": model.name, "url": model.viewer_url} for model in found}
 
 
 @transaction.atomic

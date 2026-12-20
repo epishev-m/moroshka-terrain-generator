@@ -34,7 +34,9 @@ def flows(request):
 
 @require_GET
 def flow(request, pk):
-    return render(request, "editor/flow.html", {**NAV, "flow": get_object_or_404(Flow, pk=pk)})
+    opened = get_object_or_404(Flow, pk=pk)
+    catalog = {"models": services.catalog_models(opened.graph)}
+    return render(request, "editor/flow.html", {**NAV, "flow": opened, "catalog": catalog})
 
 
 @require_POST

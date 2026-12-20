@@ -6,6 +6,8 @@ from django.urls import reverse
 
 from editor import services
 from editor.models import Flow
+from library import services as library
+from library.tests.test_models import make_model
 from library.models import Collection, Component, Product, StlModel
 
 
@@ -137,3 +139,53 @@ class AutosaveTests(TestCase):
 
 def parse_graph(page):
     return re.search(r'<script id="flow-graph" type="application/json">(.*?)</script>', page.content.decode(), re.S).group(1)
+
+
+class ModelNodePageTests(TestCase):
+    def setUp(self):
+        self.flow = services.create_flow("Пол")
+        self.start = self.flow.graph["nodes"][0]
+        self.page_url = reverse("editor:flow", args=[self.flow.pk])
+
+    def save(self, *model_ids):
+        nodes = [self.start]
+        for model_id in model_ids:
+            params = {"model_id": model_id, "position": [5, 0, -1.5], "rotation": [0, 90, 0]}
+            nodes.append({"id": f"m{len(nodes)}", "type": "model", "x": 0, "y": 0, "input": nodes[-1]["id"], "params": params})
+        graph = {"view": None, "nodes": nodes}
+        url = reverse("editor:flow_graph", args=[self.flow.pk])
+        self.assertEqual(self.client.post(url, json.dumps(graph), content_type="application/json").status_code, 200)
+        return graph
+
+    def catalog(self):
+        page = self.client.get(self.page_url).content.decode()
+        return json.loads(re.search(r'<script id="flow-catalog" type="application/json">(.*?)</script>', page, re.S).group(1))
+
+    def test_model_choice_and_placement_are_restored_on_reopen(self):
+        plate = make_model("Плита")
+        sent = self.save(plate.pk, None)
+        self.assertEqual(json.loads(parse_graph(self.client.get(self.page_url))), sent)
+        self.assertEqual(self.catalog(), {"models": {str(plate.pk): {"name": "Плита", "url": plate.viewer_url}}})
+
+    def test_flow_with_deleted_model_still_opens_with_its_graph(self):
+        plate = make_model("Плита")
+        sent = self.save(plate.pk)
+        library.delete_model(plate.pk)
+        self.assertEqual(json.loads(parse_graph(self.client.get(self.page_url))), sent)
+        self.assertEqual(self.catalog(), {"models": {}})
+
+    def test_canvas_page_offers_catalog_search_for_models(self):
+        make_model("Плита бетонная")
+        make_model("Стена")
+        picker = reverse("library:model_picker")
+        self.assertContains(self.client.get(self.page_url), f'hx-get="{picker}"')
+        found = self.client.get(picker, {"q": "плита"})
+        self.assertContains(found, 'data-model-name="Плита бетонная"')
+        self.assertNotContains(found, "Стена")
+
+    def test_invalid_model_params_are_refused_by_autosave(self):
+        node = {"id": "m", "type": "model", "x": 0, "y": 0, "input": None, "params": {"model_id": None, "position": [0, 0], "rotation": [0, 0, 0]}}
+        url = reverse("editor:flow_graph", args=[self.flow.pk])
+        response = self.client.post(url, json.dumps({"view": None, "nodes": [self.start, node]}), content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Положение", response.json()["error"])

@@ -18,7 +18,7 @@ export function setupPicker(onPick) {
     const picked = event.target.closest("#picker-results [data-pick-model]");
     if (picked) {
       dialog.close();
-      onPick(slot, picked.dataset.pickModel, picked.dataset.modelUrl);
+      onPick(slot, picked.dataset.pickModel, picked.dataset.modelUrl, picked.dataset.modelName);
     } else if (event.target.closest("#picker-dialog [data-close]")) {
       dialog.close();
     }

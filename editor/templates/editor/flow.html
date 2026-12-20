@@ -1,7 +1,15 @@
 {% extends "library/base.html" %}
 {% load static %}
 {% block title %}{{ flow.name }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'editor/editor.css' %}">{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'editor/editor.css' %}">
+<script type="importmap">
+{"imports": {
+  "three": "{% static 'library/three/three.module.min.js' %}",
+  "{% static 'library/viewer.js' %}": "{% static 'library/viewer.js' %}?v=3"
+}}
+</script>
+{% endblock %}
 {% block body %}
 <main class="workspace flow-page">
   <header class="flow-bar">
@@ -20,7 +28,9 @@
   </div>
   <div id="flow-menu" hidden></div>
   <div id="flow-toast" role="status" hidden></div>
+  {% include "library/_picker.html" %}
 </main>
 {{ flow.graph|json_script:"flow-graph" }}
+{{ catalog|json_script:"flow-catalog" }}
 <script type="module" src="{% static 'editor/canvas.js' %}"></script>
 {% endblock %}

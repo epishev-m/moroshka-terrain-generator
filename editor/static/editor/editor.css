@@ -31,3 +31,16 @@
 #flow-menu button { display: block; width: 100%; padding: 8px 12px; text-align: left; background: none; border-color: transparent; }
 #flow-menu button:hover { background: var(--soft); color: var(--soft-text); }
 #flow-toast { position: fixed; bottom: 22px; left: 50%; z-index: 15; transform: translateX(-50%); padding: 12px 20px; border-radius: 10px; background: #193c34; color: white; pointer-events: none; }
+
+.node .art { height: 125px; border-block: 1px solid var(--border); }
+.node .art canvas { display: block; width: 100%; height: 100%; }
+.node .art.failed canvas { display: none; }
+.node .art.failed::after { content: "Не удалось загрузить модель"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--alert-text); }
+.node .pad { padding: 10px 13px; }
+.node .pad p { margin: 0 0 8px; }
+.node .field { display: flex; align-items: center; gap: 6px; }
+.node .field button { flex: 1; min-width: 0; padding: 6px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .vector { margin-top: 8px; }
+.node .vector > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.node .vector label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.node .vector input { width: 100%; min-width: 0; padding: 5px 6px; cursor: text; }

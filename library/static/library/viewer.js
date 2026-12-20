@@ -20,7 +20,7 @@ export function parseSTL(buffer) {
 
 // Свет закреплён на камере: при вращении модель всегда освещена сверху слева
 // от зрителя, и обратная сторона не уходит в тень.
-function createCamera() {
+export function createCamera() {
   const camera = new THREE.PerspectiveCamera();
   for (const [x, y, z, intensity] of [
     [-1, 1.4, 1.2, 2.8],
@@ -34,45 +34,50 @@ function createCamera() {
   return camera;
 }
 
-function createRenderer(options) {
+export function createRenderer(options) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, ...options });
   // Сжимает яркие участки вместо обрезки в белое.
   renderer.toneMapping = THREE.NeutralToneMapping;
   return renderer;
 }
 
-function buildScene(geometry, camera) {
+export function createScene(camera) {
   const scene = new THREE.Scene();
   scene.add(camera);
   const sky = new THREE.HemisphereLight(0xffffff, 0x59625d, 1.4);
   // По умолчанию небо у HemisphereLight по оси Y, а верх модели по Z.
   sky.position.copy(UP);
   scene.add(sky);
-  // flatShading не использует нормали из файла: в STL они бывают нулевыми.
-  // Lambert даёт только рассеянный свет, без бликов.
-  const material = new THREE.MeshLambertMaterial({
-    color: 0x8e8e8e,
-    flatShading: true,
-    side: THREE.DoubleSide,
-  });
+  return scene;
+}
+
+// flatShading не использует нормали из файла: в STL они бывают нулевыми.
+// Lambert даёт только рассеянный свет, без бликов.
+export function modelMaterial(options) {
+  return new THREE.MeshLambertMaterial({ color: 0x8e8e8e, flatShading: true, side: THREE.DoubleSide, ...options });
+}
+
+function buildScene(geometry, camera) {
+  const scene = createScene(camera);
   // Без модели сцена та же, только пустая.
   if (!geometry) return scene;
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(geometry, modelMaterial());
   // Сдвигаем объект сцены, координаты вершин остаются исходными.
   mesh.position.copy(geometry.boundingBox.getCenter(new THREE.Vector3())).negate();
   scene.add(mesh);
   return scene;
 }
 
-function fitDistance(geometry, aspect) {
-  const radius = geometry?.boundingSphere.radius || 1;
+function fitDistance(bounds, aspect) {
+  const radius = bounds?.boundingSphere.radius || 1;
   const vertical = THREE.MathUtils.degToRad(FOV);
   const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
   return (radius / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.05;
 }
 
-function frame(camera, geometry, aspect) {
-  const distance = fitDistance(geometry, aspect);
+// bounds — геометрия или любой объект с boundingSphere, центр которого стоит в начале координат сцены.
+export function frame(camera, bounds, aspect) {
+  const distance = fitDistance(bounds, aspect);
   camera.fov = FOV;
   camera.aspect = aspect;
   camera.near = distance / 100;

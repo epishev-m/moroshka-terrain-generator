@@ -1,5 +1,5 @@
 {% for model in models %}
-<button type="button" class="picked" data-pick-model="{{ model.pk }}" data-model-url="{{ model.viewer_url }}">
+<button type="button" class="picked" data-pick-model="{{ model.pk }}" data-model-url="{{ model.viewer_url }}" data-model-name="{{ model.name }}">
   <span class="art">{% if model.preview %}<img src="{{ model.preview_url }}" alt="" loading="lazy">{% endif %}</span>
   <span><b>{{ model.name }}</b><small>{% if not request.GET.product_import %}ID {{ model.pk }} · {% endif %}{{ model.stl_original_name }}</small></span>
 </button>

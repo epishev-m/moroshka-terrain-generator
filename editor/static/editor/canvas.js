@@ -1,5 +1,8 @@
 // Поведение холста перенесено из mockups/editor.html.
 
+import { setupPicker } from "../library/picker.js";
+import { draw, placement } from "./preview.js";
+
 const board = document.getElementById("board");
 const world = document.getElementById("world");
 const wires = document.getElementById("wires");
@@ -27,11 +30,21 @@ const TYPES = {
     output: false,
     params: () => ({}),
   },
+  model: {
+    title: "Модель",
+    input: true,
+    output: true,
+    params: () => ({ model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
+    parts: (node) => modelParts(node),
+    body: (node) => modelBody(node),
+    created: (node) => element(node).querySelector("[data-pick-open]").click(),
+  },
 };
 
 const graph = JSON.parse(document.getElementById("flow-graph").textContent);
 graph.nodes ??= [];
 graph.view ??= null;
+const catalog = JSON.parse(document.getElementById("flow-catalog").textContent);
 
 let view = graph.view ?? { x: 0, y: 0, scale: 1 };
 let drag = null;
@@ -112,6 +125,44 @@ function downstream(node) {
   return ids;
 }
 
+function chainParts(node) {
+  const parts = [];
+  for (let step = node; step; step = find(step.input)) parts.unshift(...(TYPES[step.type].parts?.(step) ?? []));
+  return parts;
+}
+
+function thumb(node) {
+  if (!chainParts(node).length) return "";
+  return '<div class="art"><canvas width="496" height="250" role="img" aria-label="Предварительный вид"></canvas></div>';
+}
+
+function drawThumbs() {
+  for (const canvas of nodesLayer.querySelectorAll(".art canvas")) draw(canvas, chainParts(owner(canvas)));
+}
+
+function vector(node, key, title) {
+  const inputs = ["X", "Y", "Z"].map(
+    (axis, i) =>
+      `<label>${axis}<input type="number" step="any" data-set="${key}.${i}" value="${node.params[key][i]}"></label>`,
+  );
+  return `<div class="vector" role="group" aria-label="${title}"><span>${title}</span><div>${inputs.join("")}</div></div>`;
+}
+
+const placementFields = (node) => vector(node, "position", "Положение, мм") + vector(node, "rotation", "Поворот, °");
+
+function modelParts(node) {
+  const model = catalog.models[node.params.model_id];
+  return model ? [{ url: model.url, matrix: placement(node.params.position, node.params.rotation) }] : [];
+}
+
+function modelBody(node) {
+  const model = catalog.models[node.params.model_id];
+  const lost = node.params.model_id !== null && !model;
+  const note = model ? "" : `<p class="muted">${lost ? "Модель удалена из каталога. Выберите заново." : "Выберите модель из каталога."}</p>`;
+  return `${thumb(node)}<div class="pad">${note}<div class="field"><span>Модель</span>
+<button type="button" data-pick-open="${esc(node.id)}">${esc(model?.name ?? "Выбрать")} ▾</button></div>${placementFields(node)}</div>`;
+}
+
 function card(node) {
   const type = TYPES[node.type];
   const inPort = type.input
@@ -119,13 +170,14 @@ function card(node) {
     : "";
   const outPort = type.output ? '<button type="button" class="port out" title="Потянуть связь"></button>' : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
-${inPort}${outPort}<div class="head"><span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div></article>`;
+${inPort}${outPort}<div class="head"><span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${type.body?.(node) ?? ""}</article>`;
 }
 
 function paint() {
   nodesLayer.innerHTML = graph.nodes.map(card).join("");
   transform();
   lines();
+  drawThumbs();
 }
 
 function changed() {
@@ -240,6 +292,7 @@ function createMenu(event, portEl) {
     }
     changed();
     reveal(node);
+    TYPES[kind].created?.(node);
   };
   popup(event, kinds.map((kind) => [TYPES[kind].title, () => insert(kind)]));
 }
@@ -364,6 +417,32 @@ board.addEventListener("click", (event) => {
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
+});
+
+board.addEventListener("input", (event) => {
+  const key = event.target.dataset.set;
+  const value = event.target.valueAsNumber;
+  if (!key || !Number.isFinite(value)) return;
+  const [name, index] = key.split(".");
+  owner(event.target).params[name][index] = value;
+  drawThumbs();
+  save();
+});
+
+// Пустое или недописанное число в граф не попадает: поле возвращается к сохранённому значению.
+board.addEventListener("change", (event) => {
+  const key = event.target.dataset.set;
+  if (!key) return;
+  const [name, index] = key.split(".");
+  event.target.value = owner(event.target).params[name][index];
+});
+
+setupPicker((nodeId, modelId, url, name) => {
+  const node = find(nodeId);
+  if (!node) return;
+  catalog.models[modelId] = { name, url };
+  node.params.model_id = Number(modelId);
+  changed();
 });
 
 document.addEventListener("keydown", (event) => {
