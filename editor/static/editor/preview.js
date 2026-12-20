@@ -62,6 +62,14 @@ function render(canvas, parts) {
   context.drawImage(renderer.domElement, 0, 0);
 }
 
+// Превью для каталога того же размера, что рисует импорт библиотеки.
+export async function snapshot(parts, width = 480, height = 370) {
+  await Promise.all(parts.map((part) => load(part.url)));
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  render(canvas, parts);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+}
+
 // Загруженные части рисуются сразу, без кадра с пустой миниатюрой.
 export function draw(canvas, parts) {
   wanted.set(canvas, parts);

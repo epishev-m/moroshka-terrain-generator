@@ -98,6 +98,12 @@ def _check_instance(params):
     _check_cut(params)
 
 
+def _check_result(params):
+    texts = all(isinstance(params.get(key, ""), str) for key in ("model_name", "model_description"))
+    if not texts or not _is_reference(params.get("saved_model")):
+        raise LibraryError("Параметры «Результата» записаны неверно.")
+
+
 def _check_display(node):
     # Графы, сохранённые до появления этих полей, остаются допустимыми.
     if not isinstance(node.get("collapsed", False), bool):
@@ -127,6 +133,8 @@ def _check_node(node):
         raise LibraryError("Параметры ноды записаны неверно.")
     if node["type"] == START and not (isinstance(params.get("name"), str) and params["name"].strip()):
         raise LibraryError("Укажите имя старта.")
+    if node["type"] == RESULT:
+        _check_result(params)
     if node["type"] == MODEL:
         _check_model(params)
     if node["type"] == COMPONENT:
@@ -201,6 +209,15 @@ def catalog_models(graph):
     for component in _components(graph):
         ids |= {component.model_id, component.cutter_id}
     return _model_entries(StlModel.objects.filter(pk__in=ids - {None}))
+
+
+def saved_models(graph):
+    """Модели, сохранённые из «Результатов» последними. Удалённых моделей в ответе нет."""
+    ids = {params.get("saved_model") for params in _of_type(graph, RESULT)}
+    return {
+        str(model.pk): {"name": model.name, "page": model.get_absolute_url()}
+        for model in StlModel.objects.filter(pk__in=ids - {None})
+    }
 
 
 def catalog_components(graph):

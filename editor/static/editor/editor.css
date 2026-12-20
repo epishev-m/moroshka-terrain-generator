@@ -56,4 +56,7 @@
 .node .art[data-kind="preview"] canvas { opacity: .6; }
 .node .field[hidden] { display: none; }
 .node .field select { flex: 1; min-width: 0; padding: 6px 7px; }
+.node .field input { flex: 1; min-width: 0; padding: 6px 7px; cursor: text; }
+.node .publish { width: 100%; margin-top: 6px; }
+.node p.duplicate { margin-top: 8px; color: var(--alert-text); }
 #component-form input[type=search] { width: 100%; margin-bottom: 12px; }

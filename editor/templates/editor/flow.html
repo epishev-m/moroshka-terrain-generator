@@ -20,7 +20,7 @@
     <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled>↷</button>
     <button type="button" id="run" class="primary" hx-post="{% url 'editor:flow_run' flow.pk %}" hx-target="#flow-states" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>▶ Запустить всё</button>
   </header>
-  <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-instance-url="{% url 'editor:instance' %}" data-csrf="{{ csrf_token }}">
+  <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-instance-url="{% url 'editor:instance' %}" data-result-url="{% url 'editor:flow_save_result' flow.pk 'NODE' %}" data-csrf="{{ csrf_token }}">
     <div id="world"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
     <div class="zoom">
       <button type="button" data-zoom="0.8" title="Уменьшить" aria-label="Уменьшить">−</button>
@@ -47,5 +47,6 @@
 </main>
 {{ flow.graph|json_script:"flow-graph" }}
 {{ catalog|json_script:"flow-catalog" }}
+{{ saved|json_script:"flow-saved" }}
 <script type="module" src="{% static 'editor/canvas.js' %}"></script>
 {% endblock %}

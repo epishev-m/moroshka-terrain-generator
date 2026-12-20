@@ -6,7 +6,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from library.services import LibraryError
 
-from . import calculation, services
+from . import calculation, saving, services
 from .models import Flow, NodeState
 
 NAV = {"crumb": "Редактор"}
@@ -39,7 +39,8 @@ def flow(request, pk):
         "models": services.catalog_models(opened.graph),
         "components": services.catalog_components(opened.graph),
     }
-    context = {**NAV, "flow": opened, "catalog": catalog, **_states(opened)}
+    saved = services.saved_models(opened.graph)
+    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, **_states(opened)}
     return render(request, "editor/flow.html", context)
 
 
@@ -72,6 +73,30 @@ def flow_result(request, pk, output):
     except NodeState.DoesNotExist:
         raise Http404("Результат не найден.") from None
     return FileResponse(file, content_type="model/stl")
+
+
+def _model_link(model):
+    return {"id": model.pk, "name": model.name, "page": model.get_absolute_url()}
+
+
+@require_POST
+def flow_save_result(request, pk, node_id):
+    preview = request.FILES.get("preview")
+    try:
+        model = saving.save_result(
+            pk,
+            node_id,
+            preview_png=preview.read() if preview else b"",
+            allow_duplicate=bool(request.POST.get("allow_duplicate")),
+        )
+    except Flow.DoesNotExist:
+        raise Http404("Флоу не найден.") from None
+    except saving.DuplicateResult as error:
+        duplicates = [_model_link(model) for model in error.duplicates]
+        return JsonResponse({"error": str(error), "duplicates": duplicates}, status=409)
+    except LibraryError as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    return JsonResponse({"model": _model_link(model)})
 
 
 @require_GET

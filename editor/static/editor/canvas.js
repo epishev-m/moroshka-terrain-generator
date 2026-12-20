@@ -1,7 +1,7 @@
 // Поведение холста перенесено из mockups/editor.html.
 
 import { setupPicker } from "../library/picker.js";
-import { draw, placement } from "./preview.js";
+import { draw, placement, snapshot } from "./preview.js";
 
 const board = document.getElementById("board");
 const world = document.getElementById("world");
@@ -38,7 +38,7 @@ const TYPES = {
     output: false,
     params: () => ({}),
     folds: true,
-    body: (node) => thumb(node) + reportNote(node),
+    body: (node) => thumb(node) + reportNote(node) + resultBody(node),
     copied: (params) => delete params.saved_model,
   },
   model: {
@@ -72,6 +72,7 @@ const graph = JSON.parse(document.getElementById("flow-graph").textContent);
 graph.nodes ??= [];
 graph.view ??= null;
 const catalog = JSON.parse(document.getElementById("flow-catalog").textContent);
+const saved = JSON.parse(document.getElementById("flow-saved").textContent);
 
 let view = graph.view ?? { x: 0, y: 0, scale: 1 };
 let drag = null;
@@ -241,7 +242,11 @@ function showStates() {
       else pad.insertAdjacentHTML("afterbegin", fresh);
     }
     for (const note of pad.querySelectorAll(".report")) note.remove();
-    if (node.type === "result") pad.insertAdjacentHTML("beforeend", reportNote(node));
+    if (node.type !== "result") continue;
+    const shownArt = pad.querySelector(".art");
+    if (shownArt) shownArt.insertAdjacentHTML("afterend", reportNote(node));
+    else pad.insertAdjacentHTML("afterbegin", reportNote(node));
+    showPublish(node);
   }
   lines();
   drawThumbs();
@@ -260,6 +265,111 @@ document.getElementById("run").addEventListener("htmx:confirm", async (event) =>
   if (dirty || saveState.classList.contains("failed")) return toast("Граф не сохранён, запуск невозможен");
   event.detail.issueRequest(true);
 });
+
+const duplicates = new Map();
+const publishing = new Set();
+
+function hasGeometry(node) {
+  const state = status(node);
+  return state.state === "actual" && !state.empty;
+}
+
+function canPublish(node) {
+  return hasGeometry(node) && Boolean(node.params.model_name?.trim()) && !publishing.has(node.id);
+}
+
+// Найденные дубликаты относятся к одному файлу результата: после пересчёта выбор снимается.
+function foundDuplicates(node) {
+  const found = duplicates.get(node.id);
+  return found && found.url === status(node).url ? found.models : null;
+}
+
+function showPublish(node) {
+  if (duplicates.has(node.id) && !foundDuplicates(node)) {
+    duplicates.delete(node.id);
+    for (const part of element(node)?.querySelectorAll(".duplicate") ?? []) part.remove();
+  }
+  for (const button of element(node)?.querySelectorAll("[data-act^=publish]") ?? []) button.disabled = !canPublish(node);
+}
+
+function resultBody(node) {
+  const { model_name, model_description, saved_model } = node.params;
+  const text = (key, title, value, limit) =>
+    `<label class="field"><span>${title}</span><input type="text" data-text="${key}" value="${esc(value)}"${limit ? ` maxlength="${limit}"` : ""}></label>`;
+  const model = saved[saved_model];
+  const link = model
+    ? `<p class="muted">Сохранено в каталог: <a href="${esc(model.page)}" target="_blank">${esc(model.name)}</a></p>`
+    : "";
+  const off = canPublish(node) ? "" : " disabled";
+  const found = foundDuplicates(node);
+  const choice = found
+    ? `<p class="duplicate">Такой STL уже есть в каталоге: ${found
+        .map((other) => `<a href="${esc(other.page)}" target="_blank">${esc(other.name)}</a>`)
+        .join(", ")}. Откройте существующую модель или создайте отдельную.</p>
+<button type="button" class="publish duplicate" data-act="publish-separate"${off}>Создать отдельную модель</button>`
+    : "";
+  return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}${link}
+<button type="button" class="primary publish" data-act="publish"${off}>Сохранить в каталог</button>${choice}`;
+}
+
+async function flushed() {
+  clearTimeout(saveTimer);
+  while ((dirty || sending) && !saveState.classList.contains("failed")) {
+    await send();
+    if (sending) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return !dirty && !saveState.classList.contains("failed");
+}
+
+// Ссылка на сохранённую модель не шаг истории: отмена и повтор её не снимают.
+function keepSaved(nodeId, modelId) {
+  const mark = (snapshot) =>
+    JSON.stringify(JSON.parse(snapshot).map((node) => (node.id === nodeId ? { ...node, params: { ...node.params, saved_model: modelId } } : node)));
+  for (const stack of [undo, redo]) stack.splice(0, stack.length, ...stack.map(mark));
+  settled = JSON.stringify(graph.nodes);
+}
+
+// Сервер сохраняет результат по записанному графу, поэтому запись ждёт автосохранения.
+async function publish(nodeId, separate) {
+  if (publishing.has(nodeId)) return;
+  publishing.add(nodeId);
+  showPublish(find(nodeId));
+  let response;
+  let answer;
+  try {
+    if (!(await flushed())) return toast("Граф не сохранён, сохранение в каталог невозможно");
+    const node = find(nodeId);
+    if (!node || !hasGeometry(node)) return toast("Сохранить можно только актуальный результат");
+    const data = new FormData();
+    data.set("preview", await snapshot(resultParts(node)), "preview.png");
+    if (separate) data.set("allow_duplicate", "1");
+    response = await fetch(board.dataset.resultUrl.replace("NODE", nodeId), {
+      method: "POST",
+      headers: { "X-CSRFToken": board.dataset.csrf },
+      body: data,
+    });
+    answer = await response.json().catch(() => null);
+  } catch {
+    return toast("Не удалось сохранить результат в каталог");
+  } finally {
+    publishing.delete(nodeId);
+    if (find(nodeId)) showPublish(find(nodeId));
+  }
+  const node = find(nodeId);
+  if (!node) return;
+  if (response.status === 409 && answer?.duplicates) {
+    duplicates.set(nodeId, { url: status(node).url, models: answer.duplicates });
+    return paint();
+  }
+  if (!response.ok || !answer?.model) return toast(answer?.error ?? "Не удалось сохранить результат в каталог");
+  duplicates.delete(nodeId);
+  saved[answer.model.id] = answer.model;
+  node.params.saved_model = answer.model.id;
+  keepSaved(nodeId, answer.model.id);
+  paint();
+  save();
+  toast("Модель сохранена в каталог");
+}
 
 function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
@@ -727,6 +837,7 @@ board.addEventListener("click", (event) => {
   if (!button) return;
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
+  if (button.dataset.act?.startsWith("publish")) return publish(owner(button).id, button.dataset.act === "publish-separate");
   if (button.dataset.act === "fold") return fold(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
 });
@@ -739,6 +850,19 @@ board.addEventListener("input", (event) => {
   owner(event.target).params[name][index] = value;
   showStates();
   save();
+});
+
+board.addEventListener("input", (event) => {
+  const key = event.target.dataset.text;
+  if (!key) return;
+  const node = owner(event.target);
+  node.params[key] = event.target.value;
+  showPublish(node);
+  save();
+});
+
+board.addEventListener("change", (event) => {
+  if (event.target.dataset.text) record();
 });
 
 // Пустое или недописанное число в граф не попадает: поле возвращается к сохранённому значению.
