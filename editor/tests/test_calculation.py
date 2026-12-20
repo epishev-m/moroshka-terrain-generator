@@ -10,8 +10,10 @@ import geometry
 from editor import calculation, services
 from editor.models import NodeState
 from library import services as library
+from library.models import Component
 from library.tests.test_import import PNG, MediaCase, box_stl, problem_stl, stored
 
+from .test_services import component as component_node
 from .test_services import graph, node, start
 
 
@@ -219,16 +221,6 @@ class CalculateTests(CalculationCase):
         self.assertEqual(states["a"]["error"], "Выберите модель из каталога.")
         self.assertEqual(states["b"]["error"], "Модель удалена из каталога. Выберите заново.")
 
-    def test_component_node_stops_its_branch_until_its_operation_exists(self):
-        model = self.import_model(box_stl())
-        instance = node(
-            "c", "component", "a", component_id=None, cut="component", cut_model_id=None,
-            position=[0, 0, 0], rotation=[0, 0, 0],
-        )
-        self.save(start(), model_node("a", "s", model), instance, node("r", "result", "c"))
-        self.run_all()
-        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "error", "r": "blocked"})
-
     def test_unconnected_nodes_are_not_calculated(self):
         model = self.import_model(box_stl())
         self.save(start(), model_node("a", None, model), node("r", "result", "a"))
@@ -255,6 +247,129 @@ class CalculateTests(CalculationCase):
         with mock.patch.object(calculation, "_spawn", jobs.append):
             self.assertTrue(calculation.start(self.flow.pk))
         jobs[-1]()
+
+
+class ComponentCalculationTests(CalculationCase):
+    def setUp(self):
+        super().setUp()
+        self.floor = self.import_model(box_stl((20, 20, 10)), name="Пол")
+        self.part = self.import_model(box_stl((2, 2, 20)), name="Стойка")
+        self.cutout = self.import_model(box_stl((6, 6, 30)), name="Проём")
+        self.hatch = Component.objects.create(name="Люк", model=self.part, cutter=self.cutout)
+
+    def instance(self, source="a", **params):
+        return component_node("c", source, **{"component_id": self.hatch.pk} | params)
+
+    def save_chain(self, **params):
+        self.save(start(), model_node("a", "s", self.floor), self.instance(**params), node("r", "result", "c"))
+
+    def error(self, **params):
+        self.save_chain(**params)
+        self.run_all()
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "error", "r": "blocked"})
+        self.assertIsNone(calculation.result_bytes(self.flow.pk, "c"))
+        return self.states()["c"]["error"]
+
+    def test_cutout_is_subtracted_and_base_is_united(self):
+        self.save_chain()
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        mesh = self.result_mesh("r")
+        np.testing.assert_allclose(mesh.bounds, [(-10, -10, -10), (10, 10, 10)], atol=1e-4)
+        self.assertAlmostEqual(mesh.volume, 4000 - 360 + 80, places=2)
+        self.assertTrue(mesh.is_watertight)
+        self.assertEqual(self.states()["r"]["size_mm"], [20, 20, 20])
+
+    def test_component_right_after_start_gives_only_the_base(self):
+        self.save(start(), self.instance("s", position=[5, 0, 0]), node("r", "result", "c"))
+        self.run_all()
+        self.assertEqual(self.kinds(), {"s": "actual", "c": "actual", "r": "actual"})
+        mesh = self.result_mesh("r")
+        np.testing.assert_allclose(mesh.bounds, [(4, -1, -10), (6, 1, 10)], atol=1e-4)
+        self.assertAlmostEqual(mesh.volume, 80, places=2)
+
+    def test_base_is_united_without_subtraction_when_there_is_no_cutout(self):
+        plain = Component.objects.create(name="Стойка", model=self.part)
+        for params in ({"cut": "none"}, {"component_id": plain.pk}):
+            with self.subTest(params):
+                self.save_chain(**params)
+                self.run_all()
+                self.assertAlmostEqual(self.result_mesh("r").volume, 4000 + 40, places=2)
+
+    def test_other_model_is_subtracted_instead_of_component_cutout(self):
+        slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
+        self.save_chain(cut="model", cut_model_id=slot.pk)
+        self.run_all()
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 160 + 80, places=2)
+
+    def test_placement_moves_base_and_cutout_together(self):
+        self.save_chain(position=[30, 0, 0])
+        self.run_all()
+        mesh = self.result_mesh("r")
+        np.testing.assert_allclose(mesh.bounds, [(-10, -10, -10), (31, 10, 10)], atol=1e-4)
+        self.assertAlmostEqual(mesh.volume, 4000 + 80, places=2)
+        self.save_chain(rotation=[90, 0, 0])
+        self.run_all()
+        mesh = self.result_mesh("r")
+        np.testing.assert_allclose(mesh.bounds, [(-10, -10, -5), (10, 10, 5)], atol=1e-4)
+        self.assertAlmostEqual(mesh.volume, 4000 - 6 * 20 * 6 + 2 * 20 * 2, places=2)
+
+    def test_cutout_equal_to_base_is_an_error_in_the_node(self):
+        self.assertIn("совпадает с основой", self.error(cut="model", cut_model_id=self.part.pk))
+        copy = self.import_model(box_stl((2, 2, 20)), name="Копия стойки", allow_duplicate=True)
+        self.assertIn("совпадает с основой", self.error(cut="model", cut_model_id=copy.pk))
+
+    def test_failed_operation_on_open_mesh_is_an_error_not_an_empty_result(self):
+        opened = self.import_model(problem_stl("open_surface"), name="Открытая")
+        self.assertIn("модель выреза не замкнута", self.error(cut="model", cut_model_id=opened.pk))
+
+    def test_unresolved_instance_is_an_error_in_the_node(self):
+        blank = Component.objects.create(name="Заготовка", cutter=self.cutout)
+        gone = self.import_model(box_stl((3, 3, 3)), name="Удаляемая")
+        self.assertEqual(self.error(component_id=None), "Выберите компонент из каталога.")
+        self.assertEqual(self.error(component_id=blank.pk), "Нет основы.")
+        self.save_chain(cut="model", cut_model_id=gone.pk)
+        library.delete_model(gone.pk)
+        self.run_all()
+        self.assertEqual(self.states()["c"]["error"], "Модель выреза удалена из каталога. Выберите заново.")
+
+    def test_cut_mode_or_placement_change_makes_node_and_dependents_stale(self):
+        slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
+        changes = (
+            {"cut": "none"},
+            {"cut": "model", "cut_model_id": slot.pk},
+            {"position": [1, 0, 0]},
+            {"rotation": [0, 0, 45]},
+        )
+        for params in changes:
+            with self.subTest(params):
+                self.save_chain()
+                self.run_all()
+                self.save_chain(**params)
+                self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "stale", "r": "stale"})
+
+    def test_catalog_change_of_base_or_cutout_makes_node_stale(self):
+        self.save_chain()
+        self.run_all()
+        library.update_component(self.hatch.pk, name="Люк круглый")
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        library.remove_component_cutter(self.hatch.pk)
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "stale", "r": "stale"})
+        self.run_all()
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 + 40, places=2)
+        library.replace_stl(
+            self.part.pk, library.check_stl(box_stl((2, 2, 30))), stl_name="part.stl", preview_png=PNG
+        )
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "stale", "r": "stale"})
+
+    def test_catalog_stl_stays_byte_for_byte(self):
+        models = (self.floor, self.part, self.cutout)
+        before = [stored(model) for model in models]
+        self.save_chain(position=[1, 2, 3], rotation=[10, 20, 30])
+        self.run_all()
+        for model in models:
+            model.refresh_from_db()
+        self.assertEqual([stored(model) for model in models], before)
 
 
 class CalculationPageTests(CalculationCase):

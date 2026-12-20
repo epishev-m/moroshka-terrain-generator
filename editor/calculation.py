@@ -19,9 +19,10 @@ from django.urls import reverse
 
 import geometry
 from library.models import StlModel
+from library.services import LibraryError
 
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START
+from .services import COMPONENT, MODEL, RESULT, START, resolve_instance
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,30 @@ def _run_model(working, params, read):
     return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
 
 
+def _instance(params):
+    try:
+        return resolve_instance(params)
+    except LibraryError as error:
+        raise CalculationError(error.message) from None
+
+
+def _instance_models(params):
+    try:
+        instance = _instance(params)
+    except CalculationError:
+        return [None, None]
+    return [instance.base.pk, instance.cutter and instance.cutter.pk]
+
+
 def _run_component(working, params, read):
-    raise CalculationError("Расчёт ноды «Компонент» пока недоступен.")
+    instance = _instance(params)
+    return geometry.place_component(
+        working,
+        read(instance.base.pk),
+        read(instance.cutter.pk) if instance.cutter else None,
+        params["position"],
+        params["rotation"],
+    )
 
 
 OPERATIONS = {
@@ -73,7 +96,17 @@ OPERATIONS = {
         settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
         run=_run_model,
     ),
-    COMPONENT: Operation(settings=lambda params: params, run=_run_component),
+    COMPONENT: Operation(
+        reads=_instance_models,
+        settings=lambda params: {
+            "component_id": params["component_id"],
+            "cut": params["cut"],
+            "cut_model_id": params["cut_model_id"],
+            "position": _vector(params["position"]),
+            "rotation": _vector(params["rotation"]),
+        },
+        run=_run_component,
+    ),
 }
 
 
