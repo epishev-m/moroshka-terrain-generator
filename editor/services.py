@@ -106,6 +106,19 @@ def _check_result(params):
     texts = all(isinstance(params.get(key, ""), str) for key in ("model_name", "model_description"))
     if not texts or not _is_reference(params.get("saved_model")):
         raise LibraryError("Параметры «Результата» записаны неверно.")
+    _check_result_product(params)
+
+
+def _check_result_product(params):
+    texts = all(isinstance(params.get(key, ""), str) for key in ("product_name", "product_description"))
+    collections = params.get("product_collections", [])
+    chosen = (
+        isinstance(collections, list)
+        and all(pk is not None and _is_reference(pk) for pk in collections)
+        and len(set(collections)) == len(collections)
+    )
+    if not texts or not chosen or not isinstance(params.get("product", False), bool):
+        raise LibraryError("Свойства изделия в «Результате» записаны неверно.")
 
 
 def _check_display(node):

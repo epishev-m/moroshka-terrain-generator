@@ -7,6 +7,7 @@
 import hashlib
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from django.core.files.base import ContentFile
@@ -189,16 +190,29 @@ def _delete_files(files):
         storage.delete(name)
 
 
+_open_files = ContextVar("saved_files", default=None)
+
+
 @contextmanager
-def _saving_files():
-    """Транзакция, при откате которой удаляются и уже записанные файлы."""
-    saved_files = []
+def saving_files():
+    """Транзакция, при откате которой удаляются и уже записанные файлы.
+
+    Вложенный вызов пишет в список внешнего, поэтому отказ внешней операции
+    после успешной внутренней тоже не оставляет файлов.
+    """
+    outer = _open_files.get()
+    saved_files = [] if outer is None else outer
+    kept = len(saved_files)
+    token = _open_files.set(saved_files)
     try:
         with transaction.atomic():
             yield saved_files
     except BaseException:
-        _delete_files(saved_files)
+        _delete_files(saved_files[kept:])
+        del saved_files[kept:]
         raise
+    finally:
+        _open_files.reset(token)
 
 
 def _cutter_title(component_name):
@@ -248,7 +262,7 @@ STALE_COLLECTION = "Выбранная коллекция не найдена. �
 def import_model(check, *, stl_name, preview_png, name, description="", allow_duplicate=False):
     """Создать модель из проверенного STL. Превью рисует браузер, без него модель не сохраняем."""
     name = clean_name(name)
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         model = _new_model(
             check,
             name=name,
@@ -269,7 +283,7 @@ def create_product(*, name, source=None, description="", collection_ids=()):
     При любом отказе не создаётся ничего.
     """
     name = clean_name(name)
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         collections = _chosen_many(Collection, collection_ids, STALE_COLLECTION)
         product = Product.objects.create(
             name=name,
@@ -286,7 +300,7 @@ def create_component(*, source, cutter_source=None, name, description=""):
     Отказ по любому из файлов не оставляет ни компонента, ни моделей, ни файлов.
     """
     name = clean_name(name)
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         model = _model_from(source, name, saved_files) if source is not None else None
         cutter = None
         if cutter_source is not None:
@@ -336,7 +350,7 @@ def replace_stl(model_id, check, *, stl_name, preview_png, properties=None):
     update_model: принимается либо всё, либо ничего.
     """
     _require_preview(preview_png)
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         if properties is None:
             model = _locked(StlModel, model_id)
         else:
@@ -350,7 +364,7 @@ def replace_stl(model_id, check, *, stl_name, preview_png, properties=None):
 
 def set_product_model(product_id, source):
     """Сменить модель изделия. Прежняя модель остаётся в каталоге."""
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         product = _locked(Product, product_id)
         product.model = _model_from(source, product.name, saved_files)
         product.save()
@@ -371,7 +385,7 @@ def unlink_model_from_product(model_id, product_id):
 
 def set_component_model(component_id, source):
     """Сменить модель детали. Прежняя модель остаётся в каталоге."""
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         component = _locked(Component, component_id)
         model = _model_from(source, component.name, saved_files)
         _require_distinct(model, component.cutter)
@@ -382,7 +396,7 @@ def set_component_model(component_id, source):
 
 def set_component_cutter(component_id, source):
     """Назначить компоненту вырез. Прежний вырез остаётся в каталоге."""
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         component = _locked(Component, component_id)
         cutter = _model_from(source, _cutter_title(component.name), saved_files)
         _require_distinct(component.model, cutter)
@@ -431,7 +445,7 @@ def remove_component_cutter(component_id):
 def add_missing_preview(model_id, preview_png):
     """Сохранить превью модели, у которой его нет. Имеющееся превью не меняется."""
     _require_preview(preview_png)
-    with _saving_files() as saved_files:
+    with saving_files() as saved_files:
         model = _locked(StlModel, model_id)
         if not model.preview:
             model.preview.save(f"{model.stl_sha256}.png", ContentFile(preview_png), save=False)

@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -27,7 +28,7 @@ class SaveResultCase(CalculationCase):
         return next(n for n in self.flow.graph["nodes"] if n["id"] == "r")["params"].get("saved_model")
 
     def store(self, **fields):
-        return saving.save_result(self.flow.pk, "r", **{"preview_png": PNG, **fields})
+        return saving.save_result(self.flow.pk, "r", **{"preview_png": PNG, **fields}).model
 
     def refused(self, **fields):
         before = StlModel.objects.count()
@@ -150,7 +151,154 @@ class SaveResultTests(SaveResultCase):
         self.assertFalse([label for label in related if label.startswith("editor.")])
 
 
+def with_product(name="Плитка пола", description="", collections=(), **params):
+    return {
+        "product": True,
+        "product_name": name,
+        "product_description": description,
+        "product_collections": list(collections),
+        **params,
+    }
+
+
+class SaveResultWithProductTests(SaveResultCase):
+    def calculated(self, **fields):
+        self.branch(position=(5, 0, 0), **fields)
+        self.run_all()
+
+    def save_both(self, **fields):
+        return saving.save_result(self.flow.pk, "r", **{"preview_png": PNG, **fields})
+
+    def nothing_saved(self, models=1, **fields):
+        files = self.stored_files()
+        with self.assertRaises(LibraryError) as caught:
+            self.save_both(**fields)
+        self.assertEqual((StlModel.objects.count(), Product.objects.count()), (models, 0))
+        self.assertEqual(self.stored_files(), files)
+        return caught.exception
+
+    def test_model_and_product_are_created_together(self):
+        dungeon = library.create_collection("Подземелье")
+        library.create_collection("Город")
+        self.calculated(
+            description="Модель плиты",
+            **with_product(name="  Плитка   пола ", description=" Для подвала ", collections=[dungeon.pk]),
+        )
+        saved = self.save_both()
+        product = Product.objects.get()
+        self.assertEqual(saved.product, product)
+        self.assertEqual(product.model, saved.model)
+        self.assertEqual((product.name, product.description), ("Плитка пола", "Для подвала"))
+        self.assertEqual((saved.model.name, saved.model.description), ("Плита пола", "Модель плиты"))
+        self.assertEqual(list(product.collections.all()), [dungeon])
+        self.assertEqual(product.cell_shape, Product.CellShape.RECTANGLE)
+        self.assertEqual(self.saved_id(), saved.model.pk)
+
+    def test_product_without_collections_is_created(self):
+        self.calculated(**with_product())
+        self.assertEqual(self.save_both().product.collections.count(), 0)
+
+    def test_switched_off_flag_ignores_product_properties(self):
+        self.calculated(**with_product(product=False))
+        self.assertIsNone(self.save_both().product)
+        self.assertEqual(Product.objects.count(), 0)
+
+    def test_product_name_is_required(self):
+        self.calculated(**with_product(name="  "))
+        self.assertIn("название изделия", self.nothing_saved().message)
+        self.assertIsNone(self.saved_id())
+
+    def test_missing_collection_leaves_neither_model_nor_files(self):
+        gone = library.create_collection("Город")
+        self.calculated(**with_product(collections=[gone.pk]))
+        library.delete_collection(gone.pk)
+        self.nothing_saved()
+        self.assertIsNone(self.saved_id())
+
+    def test_failure_after_files_are_written_leaves_nothing(self):
+        self.calculated(**with_product())
+        with mock.patch.object(Product.collections.related_manager_cls, "set", side_effect=LibraryError("Отказ")):
+            self.nothing_saved()
+        self.assertIsNone(self.saved_id())
+
+    def test_failure_while_recording_saved_model_leaves_no_files(self):
+        self.calculated()
+        with mock.patch.object(type(self.flow), "save", side_effect=LibraryError("Отказ")):
+            self.nothing_saved()
+
+    def test_duplicate_is_reported_before_product_is_created(self):
+        self.calculated(**with_product())
+        first = self.store(allow_duplicate=True)
+        Product.objects.all().delete()
+        with self.assertRaises(saving.DuplicateResult) as caught:
+            self.save_both()
+        self.assertEqual(caught.exception.duplicates, [first])
+        self.assertEqual((StlModel.objects.count(), Product.objects.count()), (2, 0))
+
+    def test_separate_model_gets_the_product(self):
+        self.calculated(**with_product())
+        first = self.save_both()
+        second = self.save_both(allow_duplicate=True)
+        self.assertNotEqual(second.model.pk, first.model.pk)
+        self.assertEqual(second.product.model, second.model)
+        self.assertEqual(Product.objects.count(), 2)
+
+    def test_existing_model_is_chosen_for_product_only(self):
+        self.calculated(name="Плита пола", description="Первая")
+        existing = self.store()
+        files = self.stored_files()
+        self.branch(position=(5, 0, 0), name="Другое название", description="Другое", **with_product())
+        self.run_all()
+        saved = self.save_both(existing_model=existing.pk)
+        self.assertEqual(saved.model, existing)
+        self.assertEqual(saved.product.model, existing)
+        existing.refresh_from_db()
+        self.assertEqual((existing.name, existing.description), ("Плита пола", "Первая"))
+        self.assertEqual(StlModel.objects.count(), 2)
+        self.assertEqual(self.stored_files(), files)
+        self.assertEqual(self.saved_id(), existing.pk)
+
+    def test_product_only_needs_no_model_name(self):
+        self.calculated()
+        existing = self.store()
+        self.branch(position=(5, 0, 0), name="", **with_product())
+        self.run_all()
+        self.assertEqual(self.save_both(existing_model=existing.pk).product.model, existing)
+
+    def test_product_only_refuses_model_with_another_stl(self):
+        self.calculated(**with_product())
+        self.assertIn("не совпадает", self.nothing_saved(existing_model=self.source.pk).message)
+        self.assertIn("не совпадает", self.nothing_saved(existing_model=404).message)
+
+    def test_product_only_needs_the_flag(self):
+        self.calculated()
+        existing = self.store()
+        self.assertIn("Создать изделие", self.nothing_saved(models=2, existing_model=existing.pk).message)
+
+
 class ResultParamsTests(SaveResultCase):
+    def test_product_properties_are_kept_by_autosave(self):
+        chosen = with_product(description="Для подвала", collections=[3, 1])
+        services.save_graph(self.flow.pk, graph(start(), node("r", "result", "s", **chosen)))
+        self.flow.refresh_from_db()
+        kept = self.flow.graph["nodes"][1]["params"]
+        self.assertEqual({key: kept[key] for key in chosen}, chosen)
+
+    def test_malformed_product_params_are_refused_by_autosave(self):
+        for params in (
+            {"product": "да"},
+            {"product_name": 5},
+            {"product_description": None},
+            {"product_collections": "1"},
+            {"product_collections": [1, 1]},
+            {"product_collections": [0]},
+            {"product_collections": [True]},
+            {"product_collections": [None]},
+        ):
+            with self.subTest(params=params):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(self.flow.pk, graph(start(), node("r", "result", "s", **params)))
+
     def test_malformed_result_params_are_refused_by_autosave(self):
         for params in ({"model_name": 5}, {"model_description": None}, {"saved_model": "7"}, {"saved_model": 0}):
             with self.subTest(params=params):
@@ -188,6 +336,27 @@ class SaveResultPageTests(SaveResultCase):
         self.assertEqual(StlModel.objects.count(), 2)
         self.assertEqual(self.post(allow_duplicate="1").status_code, 200)
         self.assertEqual(StlModel.objects.count(), 3)
+
+    def test_saving_with_product_answers_with_both_links(self):
+        self.branch(position=(5, 0, 0), **with_product())
+        self.run_all()
+        answer = self.post()
+        product = Product.objects.get()
+        self.assertEqual(answer.json()["product"], {"id": product.pk, "name": "Плитка пола", "page": product.get_absolute_url()})
+        self.assertEqual(answer.json()["model"]["id"], product.model_id)
+        again = self.post()
+        self.assertEqual(again.status_code, 409)
+        only = self.post(existing_model=str(product.model_id))
+        self.assertEqual(only.status_code, 200)
+        self.assertEqual(only.json()["model"]["id"], product.model_id)
+        self.assertEqual((StlModel.objects.count(), Product.objects.count()), (2, 2))
+        self.assertEqual(self.post(existing_model="x").status_code, 400)
+
+    def test_page_lists_collections_for_the_product(self):
+        dungeon = library.create_collection("Подземелье")
+        page = self.client.get(self.flow.get_absolute_url())
+        listed = json.loads(page.content.decode().split('id="flow-collections" type="application/json">')[1].split("</script>")[0])
+        self.assertEqual(listed, [{"id": dungeon.pk, "name": "Подземелье"}])
 
     def test_refusal_is_explained(self):
         self.branch()

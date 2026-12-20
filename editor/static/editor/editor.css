@@ -58,5 +58,7 @@
 .node .field select { flex: 1; min-width: 0; padding: 6px 7px; }
 .node .field input { flex: 1; min-width: 0; padding: 6px 7px; cursor: text; }
 .node .publish { width: 100%; margin-top: 6px; }
+.node .check { display: flex; align-items: center; gap: 6px; margin: 4px 0; cursor: pointer; }
+.node .collections { display: flex; flex-direction: column; margin-bottom: 4px; }
 .node p.duplicate { margin-top: 8px; color: var(--alert-text); }
 #component-form input[type=search] { width: 100%; margin-bottom: 12px; }

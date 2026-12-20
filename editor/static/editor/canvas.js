@@ -73,6 +73,7 @@ graph.nodes ??= [];
 graph.view ??= null;
 const catalog = JSON.parse(document.getElementById("flow-catalog").textContent);
 const savedModels = JSON.parse(document.getElementById("flow-saved").textContent);
+const collections = JSON.parse(document.getElementById("flow-collections").textContent);
 
 let view = graph.view ?? { x: 0, y: 0, scale: 1 };
 let drag = null;
@@ -291,7 +292,21 @@ function hasGeometry(node) {
 }
 
 function canPublish(node) {
-  return hasGeometry(node) && Boolean(node.params.model_name?.trim()) && !publishing.has(node.id);
+  return hasGeometry(node) && Boolean(node.params.model_name?.trim()) && productReady(node) && !publishing.has(node.id);
+}
+
+function productReady(node) {
+  return !node.params.product || Boolean(node.params.product_name?.trim());
+}
+
+// Исходу «только изделие» название модели не нужно: модель уже есть в каталоге.
+function canPublishProduct(node) {
+  return hasGeometry(node) && node.params.product && productReady(node) && !publishing.has(node.id);
+}
+
+function chosenCollections(node) {
+  const chosen = node.params.product_collections ?? [];
+  return collections.filter((collection) => chosen.includes(collection.id)).map((collection) => collection.id);
 }
 
 // Найденные дубликаты относятся к одному файлу результата: после пересчёта выбор снимается.
@@ -305,7 +320,26 @@ function showPublish(node) {
     duplicates.delete(node.id);
     for (const part of element(node)?.querySelectorAll(".duplicate") ?? []) part.remove();
   }
-  for (const button of element(node)?.querySelectorAll("[data-act^=publish]") ?? []) button.disabled = !canPublish(node);
+  for (const button of element(node)?.querySelectorAll("[data-act^=publish]") ?? []) {
+    button.disabled = !(button.dataset.existing ? canPublishProduct(node) : canPublish(node));
+  }
+}
+
+function productFields(node, text) {
+  const { product, product_name, product_description } = node.params;
+  const flag = `<label class="check"><input type="checkbox" data-flag="product"${product ? " checked" : ""}> Создать изделие</label>`;
+  if (!product) return flag;
+  const chosen = chosenCollections(node);
+  const boxes = collections
+    .map(
+      (collection) =>
+        `<label class="check"><input type="checkbox" data-collection="${collection.id}"${chosen.includes(collection.id) ? " checked" : ""}> ${esc(collection.name)}</label>`,
+    )
+    .join("");
+  const list = collections.length
+    ? `<div class="collections"><span class="muted">Коллекции</span>${boxes}</div>`
+    : `<p class="muted">Коллекций в каталоге нет.</p>`;
+  return `${flag}${text("product_name", "Изделие", product_name, 200)}${text("product_description", "Описание", product_description)}${list}`;
 }
 
 function resultBody(node) {
@@ -321,10 +355,19 @@ function resultBody(node) {
   const choice = found
     ? `<p class="duplicate">Такой STL уже есть в каталоге: ${found
         .map((other) => `<a href="${esc(other.page)}" target="_blank">${esc(other.name)}</a>`)
-        .join(", ")}. Откройте существующую модель или создайте отдельную.</p>
-<button type="button" class="publish duplicate" data-act="publish-separate"${off}>Создать отдельную модель</button>`
+        .join(", ")}. Откройте существующую модель${node.params.product ? ", создайте отдельную или создайте только изделие" : " или создайте отдельную"}.</p>
+<button type="button" class="publish duplicate" data-act="publish-separate"${off}>Создать отдельную модель</button>${
+        node.params.product
+          ? found
+              .map(
+                (other) =>
+                  `<button type="button" class="publish duplicate" data-act="publish-product" data-existing="${other.id}"${canPublishProduct(node) ? "" : " disabled"}>Только изделие${found.length > 1 ? ` для «${esc(other.name)}»` : ""}</button>`,
+              )
+              .join("")
+          : ""
+      }`
     : "";
-  return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}${link}
+  return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}${productFields(node, text)}${link}
 <button type="button" class="primary publish" data-act="publish"${off}>Сохранить в каталог</button>${choice}`;
 }
 
@@ -337,7 +380,7 @@ function keepSaved(nodeId, modelId) {
 }
 
 // Сервер сохраняет результат по записанному графу, поэтому запись ждёт автосохранения.
-async function publish(nodeId, separate) {
+async function publish(nodeId, separate, existing) {
   if (publishing.has(nodeId)) return;
   publishing.add(nodeId);
   showPublish(find(nodeId));
@@ -350,6 +393,7 @@ async function publish(nodeId, separate) {
     const data = new FormData();
     data.set("preview", await snapshot(resultParts(node)), "preview.png");
     if (separate) data.set("allow_duplicate", "1");
+    if (existing) data.set("existing_model", existing);
     response = await fetch(board.dataset.resultUrl.replace("NODE", nodeId), {
       method: "POST",
       headers: { "X-CSRFToken": board.dataset.csrf },
@@ -375,7 +419,7 @@ async function publish(nodeId, separate) {
   keepSaved(nodeId, answer.model.id);
   paint();
   save();
-  toast("Модель сохранена в каталог");
+  toast(!answer.product ? "Модель сохранена в каталог" : existing ? "Изделие сохранено в каталог" : "Модель и изделие сохранены в каталог");
 }
 
 function vector(node, key) {
@@ -848,7 +892,7 @@ board.addEventListener("click", (event) => {
   if (!button) return;
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
-  if (button.dataset.act?.startsWith("publish")) return publish(owner(button).id, button.dataset.act === "publish-separate");
+  if (button.dataset.act?.startsWith("publish")) return publish(owner(button).id, button.dataset.act === "publish-separate", button.dataset.existing);
   if (button.dataset.act === "fold") return fold(owner(button));
   if (button.dataset.act === "run") return runStart(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
@@ -875,6 +919,20 @@ board.addEventListener("input", (event) => {
 
 board.addEventListener("change", (event) => {
   if (event.target.dataset.text) record();
+});
+
+board.addEventListener("change", (event) => {
+  const { flag, collection } = event.target.dataset;
+  if (!flag && !collection) return;
+  const node = owner(event.target);
+  if (flag) node.params[flag] = event.target.checked;
+  else {
+    const chosen = chosenCollections(node).filter((id) => id !== Number(collection));
+    node.params.product_collections = event.target.checked ? [...chosen, Number(collection)] : chosen;
+  }
+  record();
+  paint();
+  save();
 });
 
 // Пустое или недописанное число в граф не попадает: поле возвращается к сохранённому значению.

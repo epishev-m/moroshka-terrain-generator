@@ -4,6 +4,7 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from library.models import Collection
 from library.services import LibraryError
 
 from . import calculation, saving, services
@@ -40,7 +41,8 @@ def flow(request, pk):
         "components": services.catalog_components(opened.graph),
     }
     saved = services.saved_models(opened.graph)
-    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, **_states(opened)}
+    collections = [{"id": collection.pk, "name": collection.name} for collection in Collection.objects.all()]
+    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, "collections": collections, **_states(opened)}
     return render(request, "editor/flow.html", context)
 
 
@@ -76,28 +78,35 @@ def flow_result(request, pk, output):
     return FileResponse(file, content_type="model/stl")
 
 
-def _model_link(model):
-    return {"id": model.pk, "name": model.name, "page": model.get_absolute_url()}
+def _link(resource):
+    return {"id": resource.pk, "name": resource.name, "page": resource.get_absolute_url()}
 
 
 @require_POST
 def flow_save_result(request, pk, node_id):
     preview = request.FILES.get("preview")
     try:
-        model = saving.save_result(
+        existing = request.POST.get("existing_model")
+        saved = saving.save_result(
             pk,
             node_id,
             preview_png=preview.read() if preview else b"",
             allow_duplicate=bool(request.POST.get("allow_duplicate")),
+            existing_model=int(existing) if existing else None,
         )
     except Flow.DoesNotExist:
         raise Http404("Флоу не найден.") from None
     except saving.DuplicateResult as error:
-        duplicates = [_model_link(model) for model in error.duplicates]
+        duplicates = [_link(model) for model in error.duplicates]
         return JsonResponse({"error": str(error), "duplicates": duplicates}, status=409)
+    except ValueError:
+        return JsonResponse({"error": "Выбор модели записан неверно."}, status=400)
     except LibraryError as error:
         return JsonResponse({"error": str(error)}, status=400)
-    return JsonResponse({"model": _model_link(model)})
+    answer = {"model": _link(saved.model)}
+    if saved.product:
+        answer["product"] = _link(saved.product)
+    return JsonResponse(answer)
 
 
 @require_GET

@@ -48,5 +48,6 @@
 {{ flow.graph|json_script:"flow-graph" }}
 {{ catalog|json_script:"flow-catalog" }}
 {{ saved|json_script:"flow-saved" }}
+{{ collections|json_script:"flow-collections" }}
 <script type="module" src="{% static 'editor/canvas.js' %}"></script>
 {% endblock %}
