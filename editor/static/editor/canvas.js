@@ -52,7 +52,21 @@ const TYPES = {
     blocks: PLACEMENT_BLOCKS,
     created: (node) => element(node).querySelector("[data-pick-open]")?.click(),
   },
+  component: {
+    title: "Компонент",
+    input: true,
+    output: true,
+    params: () => ({ component_id: null, cut: "component", cut_model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
+    folds: true,
+    parts: (node) => componentParts(node),
+    ghost: (node) => componentGhost(node),
+    body: (node) => componentBody(node),
+    blocks: PLACEMENT_BLOCKS,
+    created: (node) => element(node).querySelector("[data-component-open]")?.click(),
+  },
 };
+
+const CUT_MODES = { component: "Из компонента", none: "Без выреза", model: "Другая модель" };
 
 const graph = JSON.parse(document.getElementById("flow-graph").textContent);
 graph.nodes ??= [];
@@ -139,10 +153,13 @@ function downstream(node) {
   return ids;
 }
 
-function chainParts(node) {
-  const parts = [];
-  for (let step = node; step; step = find(step.input)) parts.unshift(...(TYPES[step.type].parts?.(step) ?? []));
-  return parts;
+// Невычтенный вырез показывает только сама нода и только поверх предыдущего шага.
+function chainParts(node, last = true) {
+  const source = find(node.input);
+  const prior = source ? chainParts(source, false) : [];
+  const own = TYPES[node.type].parts?.(node) ?? [];
+  const ghost = last && prior.length ? (TYPES[node.type].ghost?.(node) ?? []) : [];
+  return [...prior, ...own, ...ghost];
 }
 
 // Состояния расчёта приходят с сервера и в граф не входят.
@@ -263,6 +280,84 @@ function modelBody(node) {
   const note = model ? "" : `<p class="muted">${lost ? "Модель удалена из каталога. Выберите заново." : "Выберите модель из каталога."}</p>`;
   return `${thumb(node)}${note}<div class="field"><span>Модель</span>
 <button type="button" data-pick-open="${esc(node.id)}">${esc(model?.name ?? "Выбрать")} ▾</button></div>`;
+}
+
+function componentParts(node) {
+  const base = catalog.models[catalog.components[node.params.component_id]?.base];
+  return base ? [{ url: base.url, matrix: placement(node.params.position, node.params.rotation) }] : [];
+}
+
+function cutterId(node) {
+  const { component_id, cut, cut_model_id } = node.params;
+  if (cut === "none") return null;
+  return cut === "model" ? cut_model_id : (catalog.components[component_id]?.cutter ?? null);
+}
+
+function componentGhost(node) {
+  const component = catalog.components[node.params.component_id];
+  const cutter = catalog.models[cutterId(node)];
+  if (!cutter || !catalog.models[component?.base] || cutterId(node) === component.base) return [];
+  return [{ url: cutter.url, matrix: placement(node.params.position, node.params.rotation), ghost: true }];
+}
+
+function componentNote(node) {
+  const component = catalog.components[node.params.component_id];
+  if (node.params.component_id === null) return "Выберите компонент из каталога.";
+  if (!component) return "Компонент удалён из каталога. Выберите заново.";
+  if (component.base === null)
+    return `Нет основы. <a href="${esc(component.url)}" target="_blank">Открыть компонент</a>`;
+  return "";
+}
+
+function cutNote(node) {
+  const { component_id, cut, cut_model_id } = node.params;
+  const component = catalog.components[component_id];
+  if (cut === "model") {
+    if (!catalog.models[cut_model_id]) return "Модель выреза удалена из каталога. Выберите заново.";
+    if (cut_model_id === component?.base) return "Вырез совпадает с основой компонента. Смените или отключите вырез.";
+  }
+  if (cut === "component" && component) {
+    const cutter = catalog.models[component.cutter];
+    return cutter ? "Вырез компонента: " + esc(cutter.name) : "У компонента выреза нет.";
+  }
+  return "";
+}
+
+function componentBody(node) {
+  const { component_id, cut, cut_model_id } = node.params;
+  const paragraph = (text) => (text ? `<p class="muted">${text}</p>` : "");
+  const modes = Object.entries(CUT_MODES).map(
+    ([mode, title]) => `<option value="${mode}"${mode === cut ? " selected" : ""}>${title}</option>`,
+  );
+  return `${thumb(node)}${paragraph(componentNote(node))}<div class="field"><span>Компонент</span>
+<button type="button" data-component-open="${esc(node.id)}">${esc(catalog.components[component_id]?.name ?? "Выбрать")} ▾</button></div>
+<div class="field"><span>Вырез</span><select data-cut aria-label="Режим выреза">${modes.join("")}</select></div>
+<div class="field"${cut === "model" ? "" : " hidden"}><span>Модель</span>
+<button type="button" data-pick-open="${esc(node.id)}:cut">${esc(catalog.models[cut_model_id]?.name ?? "Выбрать")} ▾</button></div>${paragraph(cutNote(node))}`;
+}
+
+// Выбор компонента и модели выреза проверяет сервер: в граф попадает только принятый выбор.
+async function chooseInstance(nodeId, change) {
+  const params = { ...find(nodeId).params, ...change };
+  const query = new URLSearchParams({
+    component_id: params.component_id ?? "",
+    cut: params.cut,
+    cut_model_id: params.cut_model_id ?? "",
+  });
+  let response;
+  try {
+    response = await fetch(`${board.dataset.instanceUrl}?${query}`);
+  } catch {
+    return toast("Нет связи с сервером");
+  }
+  const answer = await response.json().catch(() => null);
+  if (!response.ok || !answer) return toast(answer?.error ?? "Выбор не принят");
+  const node = find(nodeId);
+  if (!node) return;
+  Object.assign(catalog.models, answer.models);
+  Object.assign(catalog.components, answer.components);
+  Object.assign(node.params, change);
+  changed();
 }
 
 const blocks = (node) => TYPES[node.type].blocks ?? [];
@@ -655,13 +750,51 @@ board.addEventListener("change", (event) => {
   record();
 });
 
-setupPicker((nodeId, modelId, url, name) => {
+setupPicker((slot, modelId, url, name) => {
+  const [nodeId, role] = slot.split(":");
   const node = find(nodeId);
   if (!node) return;
+  if (role === "cut") return chooseInstance(nodeId, { cut: "model", cut_model_id: Number(modelId) });
   catalog.models[modelId] = { name, url };
   node.params.model_id = Number(modelId);
   changed();
 });
+
+board.addEventListener("change", (event) => {
+  if (!event.target.matches("select[data-cut]")) return;
+  const node = owner(event.target);
+  const mode = event.target.value;
+  if (mode !== "model") {
+    Object.assign(node.params, { cut: mode, cut_model_id: null });
+    return changed();
+  }
+  // Режим «Другая модель» включается только после выбора модели.
+  event.target.value = node.params.cut;
+  if (node.params.component_id === null) return toast("Сначала выберите компонент");
+  element(node).querySelector('[data-pick-open$=":cut"]').click();
+});
+
+const componentDialog = document.getElementById("component-dialog");
+const componentForm = document.getElementById("component-form");
+let componentSlot;
+
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-component-open]");
+  if (opener) {
+    componentSlot = opener.dataset.componentOpen;
+    componentDialog.showModal();
+    window.htmx.trigger(componentForm, "refresh");
+    return;
+  }
+  const picked = event.target.closest("#component-results [data-pick-component]");
+  if (picked) {
+    componentDialog.close();
+    if (find(componentSlot)) chooseInstance(componentSlot, { component_id: Number(picked.dataset.pickComponent) });
+  } else if (event.target.closest("#component-dialog [data-close]")) {
+    componentDialog.close();
+  }
+});
+componentForm.addEventListener("submit", (event) => event.preventDefault());
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") menu.hidden = true;

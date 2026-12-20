@@ -219,6 +219,16 @@ class CalculateTests(CalculationCase):
         self.assertEqual(states["a"]["error"], "Выберите модель из каталога.")
         self.assertEqual(states["b"]["error"], "Модель удалена из каталога. Выберите заново.")
 
+    def test_component_node_stops_its_branch_until_its_operation_exists(self):
+        model = self.import_model(box_stl())
+        instance = node(
+            "c", "component", "a", component_id=None, cut="component", cut_model_id=None,
+            position=[0, 0, 0], rotation=[0, 0, 0],
+        )
+        self.save(start(), model_node("a", "s", model), instance, node("r", "result", "c"))
+        self.run_all()
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "c": "error", "r": "blocked"})
+
     def test_unconnected_nodes_are_not_calculated(self):
         model = self.import_model(box_stl())
         self.save(start(), model_node("a", None, model), node("r", "result", "a"))

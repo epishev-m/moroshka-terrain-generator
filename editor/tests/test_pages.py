@@ -7,7 +7,7 @@ from django.urls import reverse
 from editor import services
 from editor.models import Flow
 from library import services as library
-from library.tests.test_models import make_model
+from library.tests.test_models import make_component, make_model
 from library.models import Collection, Component, Product, StlModel
 
 
@@ -179,14 +179,14 @@ class ModelNodePageTests(TestCase):
         plate = make_model("Плита")
         sent = self.save(plate.pk, None)
         self.assertEqual(json.loads(parse_graph(self.client.get(self.page_url))), sent)
-        self.assertEqual(self.catalog(), {"models": {str(plate.pk): {"name": "Плита", "url": plate.viewer_url}}})
+        self.assertEqual(self.catalog(), {"models": {str(plate.pk): {"name": "Плита", "url": plate.viewer_url}}, "components": {}})
 
     def test_flow_with_deleted_model_still_opens_with_its_graph(self):
         plate = make_model("Плита")
         sent = self.save(plate.pk)
         library.delete_model(plate.pk)
         self.assertEqual(json.loads(parse_graph(self.client.get(self.page_url))), sent)
-        self.assertEqual(self.catalog(), {"models": {}})
+        self.assertEqual(self.catalog(), {"models": {}, "components": {}})
 
     def test_canvas_page_offers_catalog_search_for_models(self):
         make_model("Плита бетонная")
@@ -203,3 +203,66 @@ class ModelNodePageTests(TestCase):
         response = self.client.post(url, json.dumps({"view": None, "nodes": [self.start, node]}), content_type="application/json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("Положение", response.json()["error"])
+
+
+class ComponentNodePageTests(TestCase):
+    def setUp(self):
+        self.flow = services.create_flow("Пол")
+        self.start = self.flow.graph["nodes"][0]
+        self.page_url = reverse("editor:flow", args=[self.flow.pk])
+        self.instance_url = reverse("editor:instance")
+
+    def test_instance_params_are_restored_on_reopen_with_their_catalog_resources(self):
+        opening = make_model("Проём")
+        hatch = make_component("Люк", cutter=opening)
+        params = {"component_id": hatch.pk, "cut": "none", "cut_model_id": None, "position": [5, 0, -1.5], "rotation": [0, 90, 0]}
+        node = {"id": "c", "type": "component", "x": 0, "y": 0, "input": self.start["id"], "params": params}
+        sent = {"view": None, "nodes": [self.start, node]}
+        url = reverse("editor:flow_graph", args=[self.flow.pk])
+        self.assertEqual(self.client.post(url, json.dumps(sent), content_type="application/json").status_code, 200)
+        page = self.client.get(self.page_url)
+        self.assertEqual(json.loads(parse_graph(page)), sent)
+        catalog = json.loads(re.search(r'<script id="flow-catalog" type="application/json">(.*?)</script>', page.content.decode(), re.S).group(1))
+        self.assertEqual(
+            catalog["components"],
+            {str(hatch.pk): {"name": "Люк", "url": hatch.get_absolute_url(), "base": hatch.model_id, "cutter": opening.pk}},
+        )
+        self.assertEqual(set(catalog["models"]), {str(hatch.model_id), str(opening.pk)})
+
+    def test_component_choice_searches_by_name_and_disables_components_without_base(self):
+        hatch = make_component("Люк")
+        empty = Component.objects.create(name="Заготовка люка")
+        only_cutout = Component.objects.create(name="Люк без детали", cutter=make_model("Проём"))
+        make_component("Решётка")
+        picker = reverse("editor:component_picker")
+        self.assertContains(self.client.get(self.page_url), f'hx-get="{picker}"')
+        found = self.client.get(picker, {"q": "люк"}).content.decode()
+        self.assertNotIn("Решётка", found)
+        self.assertRegex(found, rf'data-pick-component="{hatch.pk}">')
+        for bare in (empty, only_cutout):
+            self.assertRegex(found, rf'data-pick-component="{bare.pk}" disabled>')
+        self.assertEqual(found.count("Нет основы"), 2)
+        self.assertContains(self.client.get(picker), "Решётка")
+        self.assertContains(self.client.get(picker, {"q": "нет такого"}), "не подходит ни один компонент")
+
+    def test_chosen_instance_is_described_for_preview(self):
+        circle = make_model("Круг")
+        hatch = make_component("Люк")
+        response = self.client.get(self.instance_url, {"component_id": hatch.pk, "cut": "model", "cut_model_id": circle.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()["models"]), {str(hatch.model_id), str(circle.pk)})
+        self.assertEqual(response.json()["components"][str(hatch.pk)]["base"], hatch.model_id)
+
+    def test_base_as_cutout_is_refused_with_advice(self):
+        hatch = make_component("Люк")
+        response = self.client.get(self.instance_url, {"component_id": hatch.pk, "cut": "model", "cut_model_id": hatch.model_id})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Смените или отключите вырез", response.json()["error"])
+
+    def test_component_without_base_and_malformed_choice_are_refused(self):
+        bare = Component.objects.create(name="Заготовка люка")
+        refused = self.client.get(self.instance_url, {"component_id": bare.pk, "cut": "component"})
+        self.assertEqual((refused.status_code, refused.json()["error"]), (400, "Нет основы."))
+        for query in ({"component_id": "abc", "cut": "none"}, {"cut": "none"}, {"component_id": bare.pk}):
+            with self.subTest(query):
+                self.assertEqual(self.client.get(self.instance_url, query).status_code, 400)

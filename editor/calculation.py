@@ -21,7 +21,7 @@ import geometry
 from library.models import StlModel
 
 from .models import Flow, NodeState
-from .services import MODEL, RESULT, START
+from .services import COMPONENT, MODEL, RESULT, START
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,10 @@ def _run_model(working, params, read):
     return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
 
 
+def _run_component(working, params, read):
+    raise CalculationError("Расчёт ноды «Компонент» пока недоступен.")
+
+
 OPERATIONS = {
     START: Operation(run=lambda working, params, read: None),
     RESULT: Operation(reports=True),
@@ -69,6 +73,7 @@ OPERATIONS = {
         settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
         run=_run_model,
     ),
+    COMPONENT: Operation(settings=lambda params: params, run=_run_component),
 }
 
 

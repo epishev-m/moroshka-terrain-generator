@@ -54,3 +54,6 @@
 @keyframes node-running { to { opacity: .45; } }
 .node .art small { position: absolute; left: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 11px; }
 .node .art[data-kind="preview"] canvas { opacity: .6; }
+.node .field[hidden] { display: none; }
+.node .field select { flex: 1; min-width: 0; padding: 6px 7px; }
+#component-form input[type=search] { width: 100%; margin-bottom: 12px; }
