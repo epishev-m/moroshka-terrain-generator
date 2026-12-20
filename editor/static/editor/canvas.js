@@ -38,6 +38,7 @@ const TYPES = {
     output: false,
     params: () => ({}),
     folds: true,
+    body: (node) => thumb(node) + reportNote(node),
     copied: (params) => delete params.saved_model,
   },
   model: {
@@ -104,6 +105,7 @@ async function send() {
     const response = await post();
     if (response.ok) {
       if (!dirty) showSaveState("✓ Сохранено");
+      htmx.trigger(statesBox, "refresh");
     } else {
       const reason = (await response.json().catch(() => null))?.error;
       showSaveState("Не сохранено" + (reason ? " · " + reason : ""), true);
@@ -143,14 +145,104 @@ function chainParts(node) {
   return parts;
 }
 
+// Состояния расчёта приходят с сервера и в граф не входят.
+const statesBox = document.getElementById("flow-states");
+const STATE_TEXTS = { running: "Расчёт…", actual: "Рассчитано", stale: "Требуется пересчёт", blocked: "Ошибка входа" };
+const ORIGIN = placement([0, 0, 0], [0, 0, 0]);
+let states = {};
+let calculated = {};
+
+// Всё, от чего зависит геометрия ноды: по отличию от снимка нода устаревает сразу, до ответа сервера.
+function signature(node) {
+  const steps = [];
+  for (let step = node; step; step = find(step.input)) steps.push(TYPES[step.type].parts ? [step.type, step.params] : step.type);
+  return JSON.stringify(steps);
+}
+
+function readStates() {
+  states = JSON.parse(document.getElementById("flow-states-data").textContent);
+  // Ответ на несохранённый граф описывает прежние параметры: снимок остаётся прежним.
+  if (!dirty && !sending) calculated = Object.fromEntries(graph.nodes.map((node) => [node.id, signature(node)]));
+  showStates();
+}
+
+function status(node) {
+  const state = states[node.id] ?? { state: "preview" };
+  const settled = ["actual", "error", "blocked"].includes(state.state);
+  return settled && calculated[node.id] !== signature(node) ? { state: "stale" } : state;
+}
+
+function resultParts(node) {
+  const state = status(node);
+  if (state.state !== "actual") return chainParts(node);
+  return state.url ? [{ url: state.url, matrix: ORIGIN }] : [];
+}
+
 function thumb(node) {
-  if (!chainParts(node).length) return "";
-  return '<div class="art"><canvas width="496" height="250" role="img" aria-label="Предварительный вид"></canvas></div>';
+  if (!resultParts(node).length) return "";
+  const exact = status(node).state === "actual";
+  const title = exact ? "Рассчитанная геометрия" : "Предварительный вид";
+  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas>${exact ? "" : "<small>Предварительный вид</small>"}</div>`;
 }
 
 function drawThumbs() {
-  for (const canvas of nodesLayer.querySelectorAll(".art canvas")) draw(canvas, chainParts(owner(canvas)));
+  for (const canvas of nodesLayer.querySelectorAll(".art canvas")) draw(canvas, resultParts(owner(canvas)));
 }
+
+function reportNote(node) {
+  const state = status(node);
+  if (state.state !== "actual" || !state.size_mm) return "";
+  const size = state.size_mm.map((value) => +value.toFixed(2)).join(" × ");
+  return `<p class="muted report">${size} мм</p>${state.warnings.map((text) => `<p class="report warn">${esc(text)}</p>`).join("")}`;
+}
+
+function footer(node) {
+  const state = status(node);
+  const text =
+    state.state === "error"
+      ? state.error
+      : state.state === "preview"
+        ? chainParts(node).length
+          ? "Предварительный вид"
+          : "Ожидает настройки"
+        : STATE_TEXTS[state.state] + (state.empty ? " · геометрии нет" : "");
+  return `<footer class="${esc(state.state)}">● ${esc(text)}</footer>`;
+}
+
+// Карточки не перерисовываются целиком: опрос не должен сбивать ввод и перетаскивание.
+function showStates() {
+  for (const node of graph.nodes) {
+    const el = element(node);
+    const old = el?.querySelector("footer");
+    if (!old) continue;
+    old.outerHTML = footer(node);
+    const pad = el.querySelector(".pad");
+    const art = pad.querySelector(".art");
+    const fresh = thumb(node);
+    if ((art?.dataset.kind ?? "") !== (fresh.match(/data-kind="(\w+)"/)?.[1] ?? "")) {
+      if (art) art.outerHTML = fresh;
+      else pad.insertAdjacentHTML("afterbegin", fresh);
+    }
+    for (const note of pad.querySelectorAll(".report")) note.remove();
+    if (node.type === "result") pad.insertAdjacentHTML("beforeend", reportNote(node));
+  }
+  lines();
+  drawThumbs();
+}
+
+statesBox.addEventListener("htmx:afterSwap", readStates);
+
+// Расчёт идёт по сохранённому графу, поэтому запуск ждёт автосохранения.
+document.getElementById("run").addEventListener("htmx:confirm", async (event) => {
+  event.preventDefault();
+  clearTimeout(saveTimer);
+  while ((dirty || sending) && !saveState.classList.contains("failed")) {
+    await send();
+    if (sending) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (dirty || saveState.classList.contains("failed")) return toast("Граф не сохранён, запуск невозможен");
+  event.detail.issueRequest(true);
+});
 
 function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
@@ -197,7 +289,7 @@ function card(node) {
   const fold = type.folds
     ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
     : "";
-  const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>` : "";
+  const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>${footer(node)}` : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px">
 ${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span><button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}</article>`;
 }
@@ -550,7 +642,7 @@ board.addEventListener("input", (event) => {
   if (!key || !Number.isFinite(value)) return;
   const [name, index] = key.split(".");
   owner(event.target).params[name][index] = value;
-  drawThumbs();
+  showStates();
   save();
 });
 
@@ -582,5 +674,7 @@ document.addEventListener("keydown", (event) => {
 
 addEventListener("resize", () => lines());
 
+states = JSON.parse(document.getElementById("flow-states-data").textContent);
+calculated = Object.fromEntries(graph.nodes.map((node) => [node.id, signature(node)]));
 paint();
 if (!graph.view) fit();

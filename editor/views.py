@@ -1,13 +1,13 @@
 import json
 
-from django.http import Http404, JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from library.services import LibraryError
 
-from . import services
-from .models import Flow
+from . import calculation, services
+from .models import Flow, NodeState
 
 NAV = {"crumb": "Редактор"}
 
@@ -36,7 +36,39 @@ def flows(request):
 def flow(request, pk):
     opened = get_object_or_404(Flow, pk=pk)
     catalog = {"models": services.catalog_models(opened.graph)}
-    return render(request, "editor/flow.html", {**NAV, "flow": opened, "catalog": catalog})
+    context = {**NAV, "flow": opened, "catalog": catalog, **_states(opened)}
+    return render(request, "editor/flow.html", context)
+
+
+def _states(flow):
+    states = calculation.node_states(flow)
+    running = calculation.is_active(flow.pk) or any(
+        state["state"] == calculation.RUNNING for state in states.values()
+    )
+    return {"flow": flow, "states": states, "running": running}
+
+
+@require_GET
+def flow_states(request, pk):
+    return render(request, "editor/_states.html", _states(get_object_or_404(Flow, pk=pk)))
+
+
+@require_POST
+def flow_run(request, pk):
+    try:
+        calculation.start(pk)
+    except Flow.DoesNotExist:
+        raise Http404("Флоу не найден.") from None
+    return render(request, "editor/_states.html", _states(Flow.objects.get(pk=pk)))
+
+
+@require_GET
+def flow_result(request, pk, output):
+    try:
+        file = calculation.open_result(pk, output)
+    except NodeState.DoesNotExist:
+        raise Http404("Результат не найден.") from None
+    return FileResponse(file, content_type="model/stl")
 
 
 @require_POST

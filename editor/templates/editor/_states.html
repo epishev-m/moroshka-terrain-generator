@@ -1,0 +1,2 @@
+{{ states|json_script:"flow-states-data" }}
+{% if running %}<i hx-get="{% url 'editor:flow_states' flow.pk %}" hx-trigger="load delay:1s" hx-target="#flow-states"></i>{% endif %}

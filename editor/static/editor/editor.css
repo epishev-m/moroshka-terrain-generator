@@ -46,3 +46,11 @@
 .node .vector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
 .node .vector label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .node .vector input { width: 100%; min-width: 0; padding: 5px 6px; cursor: text; }
+
+.node footer { padding: 8px 13px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.node footer.actual { color: var(--brand); }
+.node footer.error, .node footer.blocked, .node .report.warn { color: var(--alert-text); }
+.node footer.running { animation: node-running 1s ease-in-out infinite alternate; }
+@keyframes node-running { to { opacity: .45; } }
+.node .art small { position: absolute; left: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 11px; }
+.node .art[data-kind="preview"] canvas { opacity: .6; }

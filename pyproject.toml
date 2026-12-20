@@ -5,6 +5,7 @@ description = "Локальная библиотека 3D-моделей тер�
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "django>=6.0,<6.1",
+    "manifold3d>=4.0.0",
     "numpy>=2.5.5",
     "pymeshlab>=2025.7.post1",
     "scipy>=1.18.1",

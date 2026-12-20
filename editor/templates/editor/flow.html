@@ -18,6 +18,7 @@
     <small id="save-state" role="status">✓ Сохранено</small>
     <button type="button" id="undo" title="Отменить" aria-label="Отменить" disabled>↶</button>
     <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled>↷</button>
+    <button type="button" id="run" class="primary" hx-post="{% url 'editor:flow_run' flow.pk %}" hx-target="#flow-states" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>▶ Запустить всё</button>
   </header>
   <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-csrf="{{ csrf_token }}">
     <div id="world"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
@@ -30,6 +31,7 @@
   </div>
   <div id="flow-menu" hidden></div>
   <div id="flow-toast" role="status" hidden></div>
+  <div id="flow-states" hx-get="{% url 'editor:flow_states' flow.pk %}" hx-trigger="refresh" hidden>{% include "editor/_states.html" %}</div>
   {% include "library/_picker.html" %}
 </main>
 {{ flow.graph|json_script:"flow-graph" }}

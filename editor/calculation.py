@@ -1,0 +1,283 @@
+"""Расчёт флоу (ADR 0001).
+
+calculate выполняет расчёт синхронно и не знает, кто его запустил. start ставит его
+в фоновый поток процесса. Состояния нод лежат в базе, результаты операций — в хранилище
+файлами по ключу кэша.
+"""
+
+import hashlib
+import json
+import logging
+import threading
+from dataclasses import dataclass
+from typing import Callable
+
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.db import connection, transaction
+from django.urls import reverse
+
+import geometry
+from library.models import StlModel
+
+from .models import Flow, NodeState
+from .services import MODEL, RESULT, START
+
+logger = logging.getLogger(__name__)
+
+# Меняется вместе с изменением операций, чтобы прежние результаты устарели.
+KEY_VERSION = 1
+
+PREVIEW = "preview"
+RUNNING = "running"
+ACTUAL = "actual"
+STALE = "stale"
+ERROR = "error"
+BLOCKED = "blocked"
+
+
+class CalculationError(Exception):
+    """Ноду нельзя рассчитать. Текст показывается оператору в ноде."""
+
+
+@dataclass(frozen=True)
+class Operation:
+    # Идентификаторы моделей каталога, STL которых читает операция, в постоянном порядке.
+    reads: Callable = lambda params: []
+    # Параметры, от которых зависит результат. Положение ноды на холсте сюда не входит.
+    settings: Callable = lambda params: None
+    # run(working, params, read) возвращает байты STL или None для пустой копии.
+    run: Callable = lambda working, params, read: working
+    reports: bool = False
+
+
+def _vector(values):
+    return [float(value) for value in values]
+
+
+def _run_model(working, params, read):
+    if params["model_id"] is None:
+        raise CalculationError("Выберите модель из каталога.")
+    return geometry.place_model(working, read(params["model_id"]), params["position"], params["rotation"])
+
+
+OPERATIONS = {
+    START: Operation(run=lambda working, params, read: None),
+    RESULT: Operation(reports=True),
+    MODEL: Operation(
+        reads=lambda params: [params["model_id"]],
+        settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
+        run=_run_model,
+    ),
+}
+
+
+def _ordered(graph, targets=None):
+    """Ноды, достижимые от стартов, входная нода раньше зависимой. targets — идентификаторы стартов."""
+    children = {}
+    for node in graph["nodes"]:
+        children.setdefault(node.get("input"), []).append(node)
+    order = [
+        node
+        for node in graph["nodes"]
+        if node["type"] == START and (targets is None or node["id"] in targets)
+    ]
+    for node in order:
+        order.extend(children.get(node["id"], []))
+    return order
+
+
+def node_keys(graph):
+    """Ключи кэша нод по текущим хешам каталога. У ноды вне цепочки старта ключа нет."""
+    order = _ordered(graph)
+    ids = {model_id for node in order for model_id in OPERATIONS[node["type"]].reads(node["params"])}
+    hashes = dict(StlModel.objects.filter(pk__in=ids - {None}).values_list("pk", "stl_sha256"))
+    keys = {}
+    for node in order:
+        operation = OPERATIONS[node["type"]]
+        parts = [
+            KEY_VERSION,
+            node["type"],
+            operation.settings(node["params"]),
+            keys.get(node.get("input")),
+            [hashes.get(model_id) for model_id in operation.reads(node["params"])],
+        ]
+        keys[node["id"]] = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+    return keys
+
+
+def _path(output):
+    return f"editor/results/{output}.stl"
+
+
+def _read_output(output):
+    if not output:
+        return None
+    with default_storage.open(_path(output), "rb") as file:
+        return file.read()
+
+
+def _read_model(model_id):
+    model = StlModel.objects.filter(pk=model_id).first()
+    if model is None:
+        raise CalculationError("Модель удалена из каталога. Выберите заново.")
+    with model.stl.open("rb") as file:
+        return file.read()
+
+
+def _cached(key):
+    # Файл без записи о законченном расчёте мог остаться недописанным.
+    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(_path(key))
+
+
+def _store(key, stl_bytes):
+    path = _path(key)
+    if default_storage.exists(path):
+        default_storage.delete(path)
+    default_storage.save(path, ContentFile(stl_bytes))
+
+
+def _compute(node, key, source_output):
+    """Выполнить операцию ноды. Возвращает ключ файла рабочей копии и отчёт проверки."""
+    operation = OPERATIONS[node["type"]]
+    if operation.reports:
+        working = _read_output(source_output)
+        return source_output, geometry.analyze(working).to_dict() if working else {}
+    if _cached(key):
+        return key, {}
+    result = operation.run(_read_output(source_output), node["params"], _read_model)
+    if result is None:
+        return "", {}
+    _store(key, result)
+    return key, {}
+
+
+def _is_actual(state, key):
+    return state is not None and state.state == NodeState.DONE and state.key == key
+
+
+def calculate(flow_id, targets=None):
+    """Рассчитать ветки стартов targets, без targets — все старты. Актуальные ноды пропускаются."""
+    graph = Flow.objects.get(pk=flow_id).graph
+    order = _ordered(graph, targets)
+    keys = node_keys(graph)
+    stored = {state.node_id: state for state in NodeState.objects.filter(flow_id=flow_id)}
+    outputs = {
+        node["id"]: stored[node["id"]].output for node in order if _is_actual(stored.get(node["id"]), keys[node["id"]])
+    }
+    pending = [node for node in order if node["id"] not in outputs]
+    with transaction.atomic():
+        for node in pending:
+            NodeState.objects.update_or_create(
+                flow_id=flow_id,
+                node_id=node["id"],
+                defaults={"state": NodeState.RUNNING, "key": keys[node["id"]], "output": "", "error": "", "report": {}},
+            )
+    for node in pending:
+        key = keys[node["id"]]
+        source = node.get("input")
+        fields = {"state": NodeState.DONE}
+        if source is not None and source not in outputs:
+            fields["state"] = NodeState.BLOCKED
+        else:
+            try:
+                fields["output"], fields["report"] = _compute(node, key, outputs.get(source, ""))
+                outputs[node["id"]] = fields["output"]
+            except (CalculationError, geometry.OperationError, geometry.GeometryError) as error:
+                fields.update(state=NodeState.ERROR, error=str(error))
+            except Exception:
+                logger.exception("Расчёт ноды %s флоу %s", node["id"], flow_id)
+                fields.update(state=NodeState.ERROR, error="Расчёт не удался из-за внутренней ошибки.")
+        # Запись могла исчезнуть вместе с флоу или уйти новому расчёту: чужое состояние не трогаем.
+        NodeState.objects.filter(flow_id=flow_id, node_id=node["id"], key=key, state=NodeState.RUNNING).update(**fields)
+
+
+def _result_url(flow_id, output):
+    return reverse("editor:flow_result", args=[flow_id, output]) if output else None
+
+
+def _shown(flow_id, state, key):
+    if state is None:
+        return {"state": PREVIEW}
+    if state.state == NodeState.RUNNING:
+        return {"state": RUNNING}
+    if state.state == NodeState.INTERRUPTED or state.key != key:
+        return {"state": STALE}
+    if state.state == NodeState.BLOCKED:
+        return {"state": BLOCKED}
+    if state.state == NodeState.ERROR:
+        return {"state": ERROR, "error": state.error, "url": None}
+    shown = {"state": ACTUAL, "empty": not state.output, "url": _result_url(flow_id, state.output)}
+    if state.report:
+        shown["size_mm"] = state.report["size_mm"]
+        shown["warnings"] = [geometry.warning_text(**warning) for warning in state.report["warnings"]]
+    return shown
+
+
+def node_states(flow):
+    """Состояние каждой ноды графа для показа: сохранённый расчёт, сверенный с текущими ключами."""
+    keys = node_keys(flow.graph)
+    stored = {state.node_id: state for state in flow.node_states.all()}
+    return {
+        node["id"]: _shown(flow.pk, stored.get(node["id"]), keys.get(node["id"]))
+        for node in flow.graph["nodes"]
+    }
+
+
+def result_bytes(flow_id, node_id):
+    """Рабочая копия после ноды с актуальным результатом. None: копия пуста или результата нет."""
+    flow = Flow.objects.get(pk=flow_id)
+    state = flow.node_states.filter(node_id=node_id).first()
+    if not _is_actual(state, node_keys(flow.graph).get(node_id)):
+        return None
+    return _read_output(state.output)
+
+
+def open_result(flow_id, output):
+    """Файл результата флоу по ключу. Чужой или неизвестный ключ — NodeState.DoesNotExist."""
+    if not NodeState.objects.filter(flow_id=flow_id, state=NodeState.DONE, output=output).exists():
+        raise NodeState.DoesNotExist
+    return default_storage.open(_path(output), "rb")
+
+
+def reset_interrupted():
+    """Вызывается при старте сервера: расчёт в потоке прежнего процесса уже не закончится."""
+    NodeState.objects.filter(state=NodeState.RUNNING).update(state=NodeState.INTERRUPTED)
+
+
+_active = set()
+_active_lock = threading.Lock()
+
+
+def is_active(flow_id):
+    """Идёт ли расчёт флоу в этом процессе, включая время до первой записи состояний."""
+    with _active_lock:
+        return flow_id in _active
+
+
+def _spawn(job):
+    threading.Thread(target=job, daemon=True).start()
+
+
+def start(flow_id, targets=None):
+    """Запустить расчёт в фоновом потоке. False: расчёт этого флоу уже идёт."""
+    Flow.objects.get(pk=flow_id)
+    with _active_lock:
+        if flow_id in _active:
+            return False
+        _active.add(flow_id)
+
+    def job():
+        try:
+            calculate(flow_id, targets)
+        except Flow.DoesNotExist:
+            pass
+        finally:
+            NodeState.objects.filter(flow_id=flow_id, state=NodeState.RUNNING).update(state=NodeState.INTERRUPTED)
+            with _active_lock:
+                _active.discard(flow_id)
+            if threading.current_thread() is not threading.main_thread():
+                connection.close()
+
+    _spawn(job)
+    return True
