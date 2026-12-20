@@ -453,9 +453,8 @@ class CreateProductPageTests(ImportPageCase):
         self.assertContains(product_card, model.viewer_url)
         self.assertNotContains(product_card, "Форма клетки")
         self.assertNotContains(product_card, "<dt>Размер</dt>")
-        # Файл модели заменяют и скачивают только в её карточке.
         self.assertNotContains(product_card, 'id="resource-stl"')
-        self.assertNotContains(product_card, reverse("library:model_download", args=[model.pk]))
+        self.assertContains(product_card, reverse("library:model_download", args=[model.pk]))
 
     def test_chosen_model_creates_only_the_product(self):
         """Сценарии: изделие из модели каталога; два изделия на одной модели."""

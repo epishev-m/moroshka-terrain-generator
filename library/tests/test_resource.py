@@ -256,6 +256,16 @@ class DeleteTests(CardCase):
 
 
 class ProductCardTests(CardCase):
+    def test_download_link_serves_linked_model_stl(self):
+        product = self.product()
+        url = reverse("library:model_download", args=[product.model_id])
+
+        self.assertContains(self.card(product), f'href="{url}"')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="floor.stl"')
+        self.assertEqual(b"".join(response.streaming_content), stored(product.model))
+
     def test_card_is_a_window_over_the_list_of_its_type(self):
         product = self.product(name="Каменная кладка", collection_ids=[self.crypt.pk])
         model = product.model
@@ -443,6 +453,7 @@ class ProductCardTests(CardCase):
         product.refresh_from_db()
         self.assertIsNone(product.model_id)
         self.assertContains(self.card(product), "Модели нет.")
+        self.assertNotContains(self.card(product), "Скачать")
         self.assertEqual(self.card(model).status_code, 200)
 
     def test_unknown_action_and_missing_product(self):

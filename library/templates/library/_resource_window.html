@@ -69,6 +69,9 @@
         </dl>
         <div class="actions">
           {% if chosen_type == "products" %}
+          {% if resource.model_id %}
+          <a class="button with-icon" href="{% url 'library:model_download' resource.model_id %}">{% include "library/_icon.html" with icon="download" %}Скачать</a>
+          {% endif %}
           <button type="button" class="with-icon" data-confirm="collection-picker">{% include "library/_icon.html" with icon="add" %}Добавить в коллекцию</button>
           {% endif %}
           <a class="button danger with-icon" href="?mode=delete" data-confirm="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
