@@ -291,6 +291,8 @@ runButton.addEventListener("htmx:confirm", async (event) => {
   if (await saved()) event.detail.issueRequest(true);
 });
 
+document.body.addEventListener("run-refused", () => toast("Расчёт уже идёт. Дождитесь его окончания"));
+
 async function runStart(node) {
   if (!(await saved())) return;
   htmx.ajax("POST", runButton.getAttribute("hx-post"), {
@@ -1021,6 +1023,8 @@ document.addEventListener("keydown", (event) => {
 
 addEventListener("resize", () => lines());
 
+// Коллекции, удалённые из каталога, уходят из выбора вместе с ближайшим автосохранением.
+for (const node of graph.nodes) if (node.params.product_collections) node.params.product_collections = chosenCollections(node);
 states = JSON.parse(document.getElementById("flow-states-data").textContent);
 calculated = Object.fromEntries(graph.nodes.map((node) => [node.id, signature(node)]));
 paint();

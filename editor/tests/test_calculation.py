@@ -1,5 +1,6 @@
 import io
 import json
+import shutil
 from pathlib import Path
 from unittest import mock
 
@@ -8,7 +9,7 @@ import trimesh
 from django.urls import reverse
 
 import geometry
-from editor import calculation, services
+from editor import calculation, results, services
 from editor.models import Flow, NodeState
 from library import services as library
 from library.models import Component
@@ -422,6 +423,18 @@ class CalculationPageTests(CalculationCase):
         self.assertNotContains(response, "load delay")
         self.assertEqual(self.polled(response)["r"]["state"], "actual")
 
+    def test_run_during_active_calculation_is_reported(self):
+        self.chain()
+        url = reverse("editor:flow_run", args=[self.flow.pk])
+        jobs = []
+        with mock.patch.object(calculation, "_spawn", jobs.append):
+            self.assertNotIn("HX-Trigger", self.client.post(url).headers)
+            refused = self.client.post(url)
+        self.assertEqual(refused.headers["HX-Trigger"], "run-refused")
+        self.assertContains(refused, "load delay")
+        self.assertEqual(len(jobs), 1)
+        jobs[0]()
+
     def test_missing_flow_and_foreign_result_are_not_found(self):
         self.chain()
         self.run_all()
@@ -586,4 +599,54 @@ class StartRunTests(CalculationCase):
 
         with mock.patch.object(geometry, "place_model", side_effect=place):
             calculation.calculate(self.flow.pk)
+        self.assertEqual(self.results(), set())
+
+    def test_deleted_cache_requires_recalculation(self):
+        self.chain()
+        self.run_all()
+        url = self.states()["r"]["url"]
+        shutil.rmtree(Path(self.media, "editor", "results"))
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "stale", "b": "stale", "r": "stale"})
+        self.assertIsNone(calculation.result_bytes(self.flow.pk, "r"))
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-5, -5, -5), (10, 5, 5)], atol=1e-4)
+
+    def test_removing_nodes_from_graph_drops_their_states_and_results(self):
+        self.fork()
+        self.run_all()
+        kept = {self.output("a"), self.output("b")}
+        self.save(
+            start(),
+            model_node("a", "s", self.solid),
+            model_node("b", "a", self.low, (5, 0, 0)),
+            node("r", "result", "b"),
+        )
+        self.assertEqual(
+            set(NodeState.objects.filter(flow=self.flow).values_list("node_id", flat=True)), {"s", "a", "b", "r"}
+        )
+        self.assertEqual(self.results(), kept)
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+
+    def test_cleanup_by_another_flow_keeps_result_being_recorded(self):
+        self.fork()
+        store = results.store
+
+        def store_then_foreign_cleanup(key, stl_bytes):
+            store(key, stl_bytes)
+            results.discard({key})
+
+        with mock.patch.object(results, "store", side_effect=store_then_foreign_cleanup):
+            self.run_all()
+        self.assertEqual(set(self.kinds().values()) - {"preview"}, {"actual"})
+        self.assertEqual(len(self.results()), 3)
+        np.testing.assert_allclose(self.result_mesh("r").bounds, [(-5, -5, -5), (10, 5, 5)], atol=1e-4)
+
+    def test_unreferenced_result_is_dropped_once_nothing_records_it(self):
+        with results.holding("k"):
+            results.store("k", b"stl")
+            results.discard({"k"})
+            self.assertEqual(self.results(), {"k"})
+        results.discard({"k"})
         self.assertEqual(self.results(), set())

@@ -3,7 +3,10 @@
 import numpy as np
 import trimesh
 
-from .analysis import GeometryError, _load
+from .analysis import GeometryError, load_mesh
+
+
+CUTTER_IS_BASE = "Вырез совпадает с основой компонента. Смените или отключите вырез."
 
 
 class OperationError(Exception):
@@ -11,10 +14,7 @@ class OperationError(Exception):
 
 
 def place_model(working, model, position, rotation):
-    """Объединить рабочую копию с моделью, поставленной в положение и поворот.
-
-    Поворот идёт вокруг осей X, Y, Z начала координат STL в этом порядке, затем смещение.
-    """
+    """Поворот идёт вокруг осей X, Y, Z начала координат STL в этом порядке, затем смещение."""
     placed = _read(model, "Модель")
     placed.apply_transform(_placement(position, rotation))
     if working is None:
@@ -28,7 +28,7 @@ def place_component(working, base, cutter, position, rotation):
     Вырез None и пустая рабочая копия пропускают вычитание.
     """
     if cutter is not None and bytes(cutter) == bytes(base):
-        raise OperationError("Вырез совпадает с основой компонента. Смените или отключите вырез.")
+        raise OperationError(CUTTER_IS_BASE)
     placement = _placement(position, rotation)
     placed = _read(base, "Модель основы")
     placed.apply_transform(placement)
@@ -44,7 +44,7 @@ def place_component(working, base, cutter, position, rotation):
 
 def _read(stl_bytes, title):
     try:
-        mesh = _load(stl_bytes)
+        mesh = load_mesh(stl_bytes)
     except GeometryError as error:
         raise OperationError(f"{title}: {error.message}") from None
     # В STL у каждого треугольника свои вершины, движку нужна общая сетка.

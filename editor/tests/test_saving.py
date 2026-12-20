@@ -1,4 +1,6 @@
 import json
+import shutil
+from pathlib import Path
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -38,6 +40,10 @@ class SaveResultCase(CalculationCase):
         self.assertIsNone(self.saved_id())
         return caught.exception
 
+    def post_status(self):
+        url = reverse("editor:flow_save_result", args=[self.flow.pk, "r"])
+        return self.client.post(url, {"preview": SimpleUploadedFile("preview.png", PNG)}).status_code
+
 
 class SaveResultTests(SaveResultCase):
     def test_actual_result_becomes_catalog_model(self):
@@ -72,6 +78,13 @@ class SaveResultTests(SaveResultCase):
         self.run_all()
         self.branch(position=(1, 0, 0))
         self.assertIn("актуальный", self.refused().message)
+
+    def test_result_with_deleted_cache_cannot_be_saved(self):
+        self.branch()
+        self.run_all()
+        shutil.rmtree(Path(self.media, "editor", "results"))
+        self.assertIn("актуальный", self.refused().message)
+        self.assertEqual(self.post_status(), 400)
 
     def test_result_is_stale_after_source_stl_is_replaced(self):
         self.branch()
@@ -208,12 +221,16 @@ class SaveResultWithProductTests(SaveResultCase):
         self.assertIn("название изделия", self.nothing_saved().message)
         self.assertIsNone(self.saved_id())
 
-    def test_missing_collection_leaves_neither_model_nor_files(self):
+    def test_deleted_collection_is_dropped_and_does_not_block_saving(self):
+        dungeon = library.create_collection("Подземелье")
         gone = library.create_collection("Город")
-        self.calculated(**with_product(collections=[gone.pk]))
+        self.calculated(**with_product(collections=[gone.pk, dungeon.pk]))
         library.delete_collection(gone.pk)
-        self.nothing_saved()
-        self.assertIsNone(self.saved_id())
+        saved = self.save_both()
+        self.assertEqual(list(saved.product.collections.all()), [dungeon])
+        self.flow.refresh_from_db()
+        params = next(n for n in self.flow.graph["nodes"] if n["id"] == "r")["params"]
+        self.assertEqual(params["product_collections"], [dungeon.pk])
 
     def test_failure_after_files_are_written_leaves_nothing(self):
         self.calculated(**with_product())

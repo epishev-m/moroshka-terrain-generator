@@ -69,7 +69,7 @@ def passed_checks(warnings):
 
 def analyze(stl_bytes):
     """Измерить и проверить STL. Единицы считаем миллиметрами, геометрию не исправляем."""
-    mesh = _load(stl_bytes)
+    mesh = load_mesh(stl_bytes)
     low, high = mesh.bounds
     size = tuple(float(value) for value in high - low)
     triangle_count = len(mesh.faces)
@@ -102,7 +102,7 @@ def analyze(stl_bytes):
     return Report(size, triangle_count, tuple(warnings))
 
 
-def _load(stl_bytes):
+def load_mesh(stl_bytes):
     unreadable = GeometryError(GeometryError.UNREADABLE, "Файл не удалось прочитать как STL.")
     try:
         mesh = trimesh.load_mesh(io.BytesIO(stl_bytes), file_type="stl", process=False)

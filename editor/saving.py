@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 
-from library.models import Product, StlModel
+from library.models import Collection, Product, StlModel
 from library.services import (
+    NAME_MAX_LENGTH,
     DuplicateSTL,
     LibraryError,
     ModelSource,
@@ -41,10 +42,18 @@ def _existing(check, model_id):
 
 
 def _product_name(params):
-    try:
-        return clean_name(params.get("product_name"))
-    except LibraryError as error:
-        raise LibraryError(error.message.replace("азвание", "азвание изделия", 1)) from None
+    name = " ".join(params.get("product_name", "").split())
+    if not name:
+        raise LibraryError("Укажите название изделия.")
+    if len(name) > NAME_MAX_LENGTH:
+        raise LibraryError(f"Название изделия длиннее {NAME_MAX_LENGTH} символов.")
+    return name
+
+
+def _living_collections(params):
+    chosen = params.get("product_collections", [])
+    living = set(Collection.objects.filter(pk__in=chosen).values_list("pk", flat=True))
+    return [pk for pk in chosen if pk in living]
 
 
 @saving_files()
@@ -53,7 +62,8 @@ def save_result(flow_id, node_id, *, preview_png, allow_duplicate=False, existin
 
     Название и описание берутся из сохранённого графа. Модель не ссылается на флоу:
     идентификатор последней сохранённой модели записывается в параметры ноды.
-    С флажком «Создать изделие» изделие создаётся вместе с моделью.
+    С флажком «Создать изделие» изделие создаётся вместе с моделью. Коллекции необязательны:
+    удалённые из каталога выбрасываются из параметров ноды и сохранению не мешают.
     existing_model — исход «только изделие»: ссылка на найденный дубликат вместо новой модели.
     """
     flow = Flow.objects.select_for_update().get(pk=flow_id)
@@ -76,6 +86,7 @@ def save_result(flow_id, node_id, *, preview_png, allow_duplicate=False, existin
     product = None
     try:
         if with_product:
+            params["product_collections"] = _living_collections(params)
             source = (
                 _existing(check, existing_model)
                 if existing_model is not None
@@ -92,7 +103,7 @@ def save_result(flow_id, node_id, *, preview_png, allow_duplicate=False, existin
                 name=product_name,
                 source=source,
                 description=params.get("product_description", ""),
-                collection_ids=params.get("product_collections", ()),
+                collection_ids=params["product_collections"],
             )
             model = product.model
         else:

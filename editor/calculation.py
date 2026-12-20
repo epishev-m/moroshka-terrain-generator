@@ -12,8 +12,6 @@ import threading
 from dataclasses import dataclass
 from typing import Callable
 
-from django.core.files.base import ContentFile
-from django.core.files.storage import default_storage
 from django.db import connection, transaction
 from django.urls import reverse
 
@@ -21,8 +19,9 @@ import geometry
 from library.models import StlModel
 from library.services import LibraryError
 
+from . import results
 from .models import Flow, NodeState
-from .services import COMPONENT, MODEL, RESULT, START, NoBase, discard_results, resolve_instance, result_path
+from .services import COMPONENT, MODEL, RESULT, START, NoBase, resolve_instance
 
 logger = logging.getLogger(__name__)
 
@@ -167,13 +166,6 @@ def node_keys(graph):
     return keys
 
 
-def _read_output(output):
-    if not output:
-        return None
-    with default_storage.open(result_path(output), "rb") as file:
-        return file.read()
-
-
 def _read_model(model_id):
     model = StlModel.objects.filter(pk=model_id).first()
     if model is None:
@@ -184,33 +176,29 @@ def _read_model(model_id):
 
 def _cached(key):
     # Файл без записи о законченном расчёте мог остаться недописанным.
-    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and default_storage.exists(result_path(key))
-
-
-def _store(key, stl_bytes):
-    path = result_path(key)
-    if default_storage.exists(path):
-        default_storage.delete(path)
-    default_storage.save(path, ContentFile(stl_bytes))
+    return NodeState.objects.filter(state=NodeState.DONE, output=key).exists() and results.exists(key)
 
 
 def _compute(node, key, source_output):
     """Выполнить операцию ноды. Возвращает ключ файла рабочей копии и отчёт проверки."""
     operation = OPERATIONS[node["type"]]
     if operation.reports:
-        working = _read_output(source_output)
+        working = results.read(source_output)
         return source_output, geometry.analyze(working).to_dict() if working else {}
     if _cached(key):
         return key, {}
-    result = operation.run(_read_output(source_output), node["params"], _read_model)
+    result = operation.run(results.read(source_output), node["params"], _read_model)
     if result is None:
         return "", {}
-    _store(key, result)
+    results.store(key, result)
     return key, {}
 
 
 def _is_actual(state, key):
-    return state is not None and state.state == NodeState.DONE and state.key == key
+    # Кэш можно удалить: без файла результата нода требует пересчёта.
+    return (
+        state is not None and state.state == NodeState.DONE and state.key == key and results.exists(state.output)
+    )
 
 
 def calculate(flow_id, targets=None):
@@ -236,21 +224,26 @@ def calculate(flow_id, targets=None):
         key = keys[node["id"]]
         source = node.get("input")
         fields = {"state": NodeState.DONE}
-        if source is not None and source not in outputs:
-            fields["state"] = NodeState.BLOCKED
-        else:
-            try:
-                fields["output"], fields["report"] = _compute(node, key, outputs.get(source, ""))
-                outputs[node["id"]] = fields["output"]
-            except (CalculationError, geometry.OperationError, geometry.GeometryError) as error:
-                fields.update(state=NodeState.ERROR, error=str(error))
-            except Exception:
-                logger.exception("Расчёт ноды %s флоу %s", node["id"], flow_id)
-                fields.update(state=NodeState.ERROR, error="Расчёт не удался из-за внутренней ошибки.")
-        # Запись могла исчезнуть вместе с флоу или уйти новому расчёту: чужое состояние не трогаем.
-        NodeState.objects.filter(flow_id=flow_id, node_id=node["id"], key=key, state=NodeState.RUNNING).update(**fields)
-        orphans.add(fields.get("output", ""))
-    discard_results(orphans)
+        # Файл и ссылка на него пишутся порознь: между ними его не должна удалить очистка другого флоу.
+        held = (key, outputs.get(source, ""))
+        with results.holding(*held):
+            if source is not None and source not in outputs:
+                fields["state"] = NodeState.BLOCKED
+            else:
+                try:
+                    fields["output"], fields["report"] = _compute(node, key, outputs.get(source, ""))
+                    outputs[node["id"]] = fields["output"]
+                except (CalculationError, geometry.OperationError, geometry.GeometryError) as error:
+                    fields.update(state=NodeState.ERROR, error=str(error))
+                except Exception:
+                    logger.exception("Расчёт ноды %s флоу %s", node["id"], flow_id)
+                    fields.update(state=NodeState.ERROR, error="Расчёт не удался из-за внутренней ошибки.")
+            # Запись могла исчезнуть вместе с флоу или уйти новому расчёту: чужое состояние не трогаем.
+            NodeState.objects.filter(
+                flow_id=flow_id, node_id=node["id"], key=key, state=NodeState.RUNNING
+            ).update(**fields)
+        orphans.update(held)
+    results.discard(orphans)
 
 
 def _result_url(flow_id, output):
@@ -296,6 +289,8 @@ def _shown(flow_id, state, key, error=None, halted=False):
         return {"state": BLOCKED}
     if state.state == NodeState.ERROR:
         return {"state": ERROR, "error": state.error, "url": None}
+    if not results.exists(state.output):
+        return {"state": STALE}
     shown = {"state": ACTUAL, "empty": not state.output, "url": _result_url(flow_id, state.output)}
     if state.report:
         shown["size_mm"] = state.report["size_mm"]
@@ -326,14 +321,15 @@ def result_bytes(flow_id, node_id):
     state = flow.node_states.filter(node_id=node_id).first()
     if not _is_actual(state, node_keys(flow.graph).get(node_id)):
         return None
-    return _read_output(state.output)
+    return results.read(state.output)
 
 
 def open_result(flow_id, output):
-    """Файл результата флоу по ключу. Чужой или неизвестный ключ — NodeState.DoesNotExist."""
-    if not NodeState.objects.filter(flow_id=flow_id, state=NodeState.DONE, output=output).exists():
+    """Файл результата флоу по ключу. Чужой или неизвестный ключ, удалённый файл — NodeState.DoesNotExist."""
+    known = NodeState.objects.filter(flow_id=flow_id, state=NodeState.DONE, output=output).exists()
+    if not known or not results.exists(output):
         raise NodeState.DoesNotExist
-    return default_storage.open(result_path(output), "rb")
+    return results.open_file(output)
 
 
 def reset_interrupted():
@@ -345,10 +341,12 @@ _active = set()
 _active_lock = threading.Lock()
 
 
-def is_active(flow_id):
-    """Идёт ли расчёт флоу в этом процессе, включая время до первой записи состояний."""
+def is_running(flow_id, states):
+    """Идёт ли расчёт флоу: в этом процессе до первой записи состояний или по состояниям нод."""
     with _active_lock:
-        return flow_id in _active
+        if flow_id in _active:
+            return True
+    return any(state["state"] == RUNNING for state in states.values())
 
 
 def _spawn(job):
@@ -356,7 +354,7 @@ def _spawn(job):
 
 
 def start(flow_id, targets=None):
-    """Запустить расчёт в фоновом потоке. False: расчёт этого флоу уже идёт."""
+    """False: расчёт этого флоу уже идёт, новый не запущен."""
     Flow.objects.get(pk=flow_id)
     with _active_lock:
         if flow_id in _active:

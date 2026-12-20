@@ -4,20 +4,18 @@
 Если флоу с переданным идентификатором нет, наружу уходит Flow.DoesNotExist.
 """
 
-import logging
 import math
 import uuid
 from collections import namedtuple
 
-from django.core.files.storage import default_storage
 from django.db import transaction
 
+import geometry
 from library.models import CatalogType, Component, StlModel
 from library.services import LibraryError, clean_name, find_resources
 
-from .models import Flow, NodeState
-
-logger = logging.getLogger(__name__)
+from . import results
+from .models import Flow
 
 START = "start"
 RESULT = "result"
@@ -269,7 +267,7 @@ def resolve_instance(params):
         if cutter is None:
             raise LibraryError("Модель выреза удалена из каталога. Выберите заново.")
         if cutter == component.model:
-            raise LibraryError("Вырез совпадает с основой компонента. Смените или отключите вырез.")
+            raise LibraryError(geometry.CUTTER_IS_BASE)
     return Instance(component, component.model, cutter)
 
 
@@ -281,12 +279,16 @@ def instance_catalog(params):
     return {"components": _component_entries([component]), "models": _model_entries(models)}
 
 
-@transaction.atomic
 def save_graph(flow_id, graph):
-    flow = Flow.objects.select_for_update().get(pk=flow_id)
-    check_graph(graph)
-    flow.graph = graph
-    flow.save(update_fields=["graph", "updated_at"])
+    with transaction.atomic():
+        flow = Flow.objects.select_for_update().get(pk=flow_id)
+        check_graph(graph)
+        flow.graph = graph
+        flow.save(update_fields=["graph", "updated_at"])
+        removed = flow.node_states.exclude(node_id__in=[node["id"] for node in graph["nodes"]])
+        outputs = set(removed.values_list("output", flat=True))
+        removed.delete()
+    results.discard(outputs)
     return flow
 
 
@@ -303,25 +305,9 @@ def rename_flow(flow_id, name):
     return flow
 
 
-def result_path(output):
-    return f"editor/results/{output}.stl"
-
-
-def discard_results(outputs):
-    """Удалить файлы результатов операций, на которые не ссылается ни одна нода ни одного флоу."""
-    outputs = set(outputs) - {""}
-    used = set(NodeState.objects.filter(output__in=outputs).values_list("output", flat=True))
-    for output in outputs - used:
-        try:
-            default_storage.delete(result_path(output))
-        except OSError:
-            # Файл может быть открыт просмотром: кэш переживёт лишний файл.
-            logger.warning("Результат %s не удалён", output, exc_info=True)
-
-
 def delete_flow(flow_id):
     with transaction.atomic():
         flow = Flow.objects.select_for_update().get(pk=flow_id)
         outputs = set(flow.node_states.values_list("output", flat=True))
         flow.delete()
-    discard_results(outputs)
+    results.discard(outputs)
