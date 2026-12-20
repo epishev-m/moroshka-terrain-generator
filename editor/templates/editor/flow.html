@@ -7,7 +7,20 @@
   <header class="flow-bar">
     <a class="button" href="{% url 'editor:flows' %}">← Генерация</a>
     <h1>{{ flow.name }}</h1>
+    <small id="save-state" role="status">✓ Сохранено</small>
   </header>
-  <div id="board"></div>
+  <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-csrf="{{ csrf_token }}">
+    <div id="world"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
+    <div class="zoom">
+      <button type="button" data-zoom="0.8" title="Уменьшить" aria-label="Уменьшить">−</button>
+      <small id="zoom-percent"></small>
+      <button type="button" data-zoom="1.25" title="Увеличить" aria-label="Увеличить">＋</button>
+      <button type="button" id="fit" title="Вписать граф" aria-label="Вписать граф">⛶</button>
+    </div>
+  </div>
+  <div id="flow-menu" hidden></div>
+  <div id="flow-toast" role="status" hidden></div>
 </main>
+{{ flow.graph|json_script:"flow-graph" }}
+<script type="module" src="{% static 'editor/canvas.js' %}"></script>
 {% endblock %}

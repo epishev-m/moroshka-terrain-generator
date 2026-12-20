@@ -1,4 +1,6 @@
-from django.http import Http404
+import json
+
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -33,6 +35,19 @@ def flows(request):
 @require_GET
 def flow(request, pk):
     return render(request, "editor/flow.html", {**NAV, "flow": get_object_or_404(Flow, pk=pk)})
+
+
+@require_POST
+def flow_graph(request, pk):
+    try:
+        services.save_graph(pk, json.loads(request.body))
+    except Flow.DoesNotExist:
+        raise Http404("Флоу не найден.") from None
+    except ValueError:
+        return JsonResponse({"error": "Граф записан неверно."}, status=400)
+    except LibraryError as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    return JsonResponse({})
 
 
 @require_POST

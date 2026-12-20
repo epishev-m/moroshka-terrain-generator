@@ -2,7 +2,32 @@
 .flow-card .art svg { position: absolute; inset: 0; margin: auto; width: 70%; height: 80%; fill: none; stroke: var(--muted); stroke-width: 3; }
 .flow-card .toolbar { margin: 0; padding: 0 16px 16px; }
 
-.flow-page { display: flex; flex-direction: column; min-height: 100vh; }
-.flow-bar { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+.flow-page { display: flex; flex-direction: column; height: 100vh; }
+.flow-bar { display: flex; align-items: center; gap: 14px; padding: 12px 76px 12px 20px; border-bottom: 1px solid var(--border); }
 .flow-bar h1 { margin: 0; font-size: 20px; min-width: 0; overflow-wrap: anywhere; }
-#board { flex: 1; background: radial-gradient(var(--art-dot) 1px, transparent 1.4px) 0 0 / 20px 20px, var(--art); }
+#save-state.failed { color: var(--alert-text); }
+
+#board { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(var(--art-dot) 1px, transparent 1.4px) 0 0 / 20px 20px, var(--art); touch-action: none; user-select: none; cursor: grab; }
+#world { position: absolute; transform-origin: 0 0; }
+#wires { position: absolute; overflow: visible; width: 1px; height: 1px; }
+#wires path { fill: none; stroke: var(--brand); stroke-width: 3; cursor: pointer; pointer-events: stroke; }
+#wires path.draft { pointer-events: none; }
+#wires path:hover { stroke: #d3694f; stroke-width: 6; }
+#board .zoom { position: absolute; right: 20px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 9px; box-shadow: 0 4px 16px var(--shadow); }
+#board .zoom button { padding: 8px 12px; }
+
+.node { position: absolute; width: 248px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px var(--shadow); cursor: default; font-size: 13px; }
+.node.start { width: 172px; background: #1a4939; color: white; border-color: transparent; }
+.node .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: move; font-size: 15px; font-weight: 650; }
+.node .head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .head button { padding: 4px 6px; background: transparent; border-color: transparent; color: inherit; }
+.node .head button:hover { background: #87b89055; }
+.node .port { position: absolute; top: 23px; z-index: 1; width: 15px; height: 15px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; outline: 1px solid var(--brand); background: var(--brand); transform: translateY(-50%); cursor: crosshair; }
+.node .port.out { right: -8px; }
+.node .port.in { left: -8px; }
+.node .port:hover, .connecting .port.match { box-shadow: 0 0 0 5px #88c78177; }
+
+#flow-menu { position: fixed; z-index: 10; width: 235px; max-height: 85vh; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 50px #102f2733; }
+#flow-menu button { display: block; width: 100%; padding: 8px 12px; text-align: left; background: none; border-color: transparent; }
+#flow-menu button:hover { background: var(--soft); color: var(--soft-text); }
+#flow-toast { position: fixed; bottom: 22px; left: 50%; z-index: 15; transform: translateX(-50%); padding: 12px 20px; border-radius: 10px; background: #193c34; color: white; pointer-events: none; }

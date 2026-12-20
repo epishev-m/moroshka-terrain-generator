@@ -1,8 +1,12 @@
+import json
+import re
+
 from django.test import TestCase
 from django.urls import reverse
 
 from editor import services
 from editor.models import Flow
+from library.models import Collection, Component, Product, StlModel
 
 
 class SectionTests(TestCase):
@@ -87,3 +91,49 @@ class FlowListTests(TestCase):
                 response = self.client.post(reverse(f"editor:{name}", args=[404]), {"name": "Пол"})
                 self.assertEqual(response.status_code, 404)
         self.assertEqual(self.client.get(reverse("editor:flow", args=[404])).status_code, 404)
+
+
+class AutosaveTests(TestCase):
+    def setUp(self):
+        self.flow = services.create_flow("Пол")
+        self.url = reverse("editor:flow_graph", args=[self.flow.pk])
+        self.start = self.flow.graph["nodes"][0]
+
+    def send(self, graph, url=None):
+        return self.client.post(url or self.url, json.dumps(graph), content_type="application/json")
+
+    def result(self, source):
+        return {"id": "r", "type": "result", "x": 300, "y": 40, "input": source, "params": {}}
+
+    def test_valid_graph_is_saved_and_restored_on_reopen(self):
+        start = self.start | {"x": 55, "params": {"name": "Варианты <1>"}}
+        sent = {"view": {"x": 120, "y": -35.5, "scale": 0.75}, "nodes": [start, self.result(start["id"])]}
+        self.assertEqual(self.send(sent).status_code, 200)
+        page = self.client.get(reverse("editor:flow", args=[self.flow.pk]))
+        self.assertEqual(json.loads(parse_graph(page)), sent)
+        self.assertContains(page, f'data-save-url="{self.url}"')
+
+    def test_invalid_graph_is_refused_with_reason(self):
+        before = self.flow.graph
+        loop = {"view": None, "nodes": [self.start, self.result("r")]}
+        response = self.send(loop)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"error": "Связи образуют цикл."})
+        broken = self.client.post(self.url, "{", content_type="application/json")
+        self.assertEqual(broken.status_code, 400)
+        self.flow.refresh_from_db()
+        self.assertEqual(self.flow.graph, before)
+
+    def test_autosave_publishes_nothing_to_catalog(self):
+        self.send({"view": None, "nodes": [self.start, self.result(self.start["id"])]})
+        for model in (StlModel, Component, Product, Collection):
+            self.assertFalse(model.objects.exists())
+
+    def test_autosave_needs_post_and_existing_flow(self):
+        self.assertEqual(self.client.get(self.url).status_code, 405)
+        missing = self.send(self.flow.graph, reverse("editor:flow_graph", args=[404]))
+        self.assertEqual(missing.status_code, 404)
+
+
+def parse_graph(page):
+    return re.search(r'<script id="flow-graph" type="application/json">(.*?)</script>', page.content.decode(), re.S).group(1)
