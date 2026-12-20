@@ -46,3 +46,6 @@
 .node .vector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
 .node .vector label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .node .vector input { width: 100%; min-width: 0; padding: 5px 6px; cursor: text; }
+.node .field[hidden] { display: none; }
+.node .field select { flex: 1; min-width: 0; padding: 6px 7px; }
+#component-form input[type=search] { width: 100%; margin-bottom: 12px; }

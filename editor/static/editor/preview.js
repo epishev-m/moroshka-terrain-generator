@@ -1,5 +1,5 @@
 // Предварительный вид шага: части цепочки в общей системе координат STL, без булевых операций.
-// Часть — { url, matrix }: адрес STL и его размещение.
+// Часть — { url, matrix, ghost }: адрес STL, его размещение и признак выреза, который не вычитается.
 
 import * as THREE from "three";
 import { createCamera, createRenderer, createScene, frame, modelMaterial, parseSTL } from "../library/viewer.js";
@@ -10,6 +10,7 @@ const wanted = new WeakMap();
 let renderer;
 let camera;
 let solid;
+let ghost;
 
 // Поворот вокруг осей X, Y, Z начала координат STL в этом порядке, затем смещение.
 export function placement(position, rotation) {
@@ -36,11 +37,14 @@ function render(canvas, parts) {
   renderer ??= createRenderer();
   camera ??= createCamera();
   solid ??= modelMaterial();
+  // Вырез лежит внутри рабочей копии, поэтому рисуется без проверки глубины.
+  ghost ??= new THREE.MeshBasicMaterial({ color: 0xd3694f, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide });
   const { width, height } = canvas;
   renderer.setSize(width, height, false);
   const group = new THREE.Group();
   for (const part of parts) {
-    const mesh = new THREE.Mesh(geometries.get(part.url), solid);
+    const mesh = new THREE.Mesh(geometries.get(part.url), part.ghost ? ghost : solid);
+    mesh.renderOrder = part.ghost ? 1 : 0;
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(part.matrix);
     group.add(mesh);

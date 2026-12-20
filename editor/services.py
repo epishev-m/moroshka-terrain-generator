@@ -6,22 +6,32 @@
 
 import math
 import uuid
+from collections import namedtuple
 
 from django.db import transaction
 
-from library.models import StlModel
-from library.services import LibraryError, clean_name
+from library.models import CatalogType, Component, StlModel
+from library.services import LibraryError, clean_name, find_resources
 
 from .models import Flow
 
 START = "start"
 RESULT = "result"
 MODEL = "model"
+COMPONENT = "component"
+
+CUT_FROM_COMPONENT = "component"
+CUT_NONE = "none"
+CUT_MODEL = "model"
+CUT_MODES = (CUT_FROM_COMPONENT, CUT_NONE, CUT_MODEL)
+
+Instance = namedtuple("Instance", "component base cutter")
 
 NODE_TYPES = {
     START: {"input": False, "output": True},
     RESULT: {"input": True, "output": False},
     MODEL: {"input": True, "output": True},
+    COMPONENT: {"input": True, "output": True},
 }
 
 
@@ -74,6 +84,20 @@ def _check_model(params):
     _check_placement(params)
 
 
+def _check_cut(params):
+    cut = params.get("cut")
+    model_id = params.get("cut_model_id")
+    known = isinstance(cut, str) and cut in CUT_MODES
+    if not known or not _is_reference(model_id) or (model_id is None) == (cut == CUT_MODEL):
+        raise LibraryError("Режим выреза записан неверно.")
+
+
+def _check_instance(params):
+    if "component_id" not in params or not _is_reference(params["component_id"]):
+        raise LibraryError("Ссылка ноды на компонент записана неверно.")
+    _check_cut(params)
+
+
 def _check_display(node):
     # Графы, сохранённые до появления этих полей, остаются допустимыми.
     if not isinstance(node.get("collapsed", False), bool):
@@ -105,6 +129,9 @@ def _check_node(node):
         raise LibraryError("Укажите имя старта.")
     if node["type"] == MODEL:
         _check_model(params)
+    if node["type"] == COMPONENT:
+        _check_instance(params)
+        _check_placement(params)
 
 
 def _check_links(nodes):
@@ -142,11 +169,76 @@ def check_graph(graph):
     _check_links(graph["nodes"])
 
 
+def _of_type(graph, node_type):
+    return [node["params"] for node in graph.get("nodes", []) if node["type"] == node_type]
+
+
+def _model_entries(models):
+    return {str(model.pk): {"name": model.name, "url": model.viewer_url} for model in models}
+
+
+def _component_entries(components):
+    return {
+        str(component.pk): {
+            "name": component.name,
+            "url": component.get_absolute_url(),
+            "base": component.model_id,
+            "cutter": component.cutter_id,
+        }
+        for component in components
+    }
+
+
+def _components(graph):
+    ids = {params.get("component_id") for params in _of_type(graph, COMPONENT)}
+    return Component.objects.filter(pk__in=ids - {None})
+
+
 def catalog_models(graph):
-    """Модели каталога, на которые ссылаются ноды. Удалённых моделей в ответе нет."""
-    ids = {node["params"].get("model_id") for node in graph.get("nodes", []) if node["type"] == MODEL}
-    found = StlModel.objects.filter(pk__in=ids - {None})
-    return {str(model.pk): {"name": model.name, "url": model.viewer_url} for model in found}
+    """Модели каталога, нужные нодам: свои, основы и вырезы компонентов. Удалённых моделей в ответе нет."""
+    ids = {params.get("model_id") for params in _of_type(graph, MODEL)}
+    ids |= {params.get("cut_model_id") for params in _of_type(graph, COMPONENT)}
+    for component in _components(graph):
+        ids |= {component.model_id, component.cutter_id}
+    return _model_entries(StlModel.objects.filter(pk__in=ids - {None}))
+
+
+def catalog_components(graph):
+    """Компоненты каталога, на которые ссылаются ноды. Удалённых компонентов в ответе нет."""
+    return _component_entries(_components(graph))
+
+
+def find_components(query):
+    return find_resources(CatalogType.COMPONENTS, query=query).select_related("model")
+
+
+def resolve_instance(params):
+    """Компонент, основа и вырез экземпляра по текущему каталогу. Вырез None, если вычитать нечего."""
+    if params["component_id"] is None:
+        raise LibraryError("Выберите компонент из каталога.")
+    component = Component.objects.select_related("model", "cutter").filter(pk=params["component_id"]).first()
+    if component is None:
+        raise LibraryError("Компонент удалён из каталога. Выберите заново.")
+    if component.model is None:
+        raise LibraryError("Нет основы.")
+    cutter = None
+    if params["cut"] == CUT_FROM_COMPONENT:
+        cutter = component.cutter
+    elif params["cut"] == CUT_MODEL:
+        cutter = StlModel.objects.filter(pk=params["cut_model_id"]).first()
+        if cutter is None:
+            raise LibraryError("Модель выреза удалена из каталога. Выберите заново.")
+        if cutter == component.model:
+            raise LibraryError("Вырез совпадает с основой компонента. Смените или отключите вырез.")
+    return Instance(component, component.model, cutter)
+
+
+def instance_catalog(params):
+    """Проверить выбор компонента и выреза в ноде и описать ресурсы, нужные её предварительному виду."""
+    _check_instance(params)
+    component, base, cutter = resolve_instance(params)
+    models = {model for model in (base, component.cutter, cutter) if model is not None}
+    return {"components": _component_entries([component]), "models": _model_entries(models)}
 
 
 @transaction.atomic

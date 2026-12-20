@@ -35,8 +35,38 @@ def flows(request):
 @require_GET
 def flow(request, pk):
     opened = get_object_or_404(Flow, pk=pk)
-    catalog = {"models": services.catalog_models(opened.graph)}
+    catalog = {
+        "models": services.catalog_models(opened.graph),
+        "components": services.catalog_components(opened.graph),
+    }
     return render(request, "editor/flow.html", {**NAV, "flow": opened, "catalog": catalog})
+
+
+@require_GET
+def component_picker(request):
+    query = request.GET.get("q", "").strip()
+    context = {"components": services.find_components(query), "filtered": bool(query)}
+    return render(request, "editor/_component_results.html", context)
+
+
+def _reference(request, key):
+    value = request.GET.get(key, "")
+    return int(value) if value else None
+
+
+@require_GET
+def instance(request):
+    try:
+        params = {
+            "component_id": _reference(request, "component_id"),
+            "cut": request.GET.get("cut"),
+            "cut_model_id": _reference(request, "cut_model_id"),
+        }
+        return JsonResponse(services.instance_catalog(params))
+    except ValueError:
+        return JsonResponse({"error": "Выбор записан неверно."}, status=400)
+    except LibraryError as error:
+        return JsonResponse({"error": str(error)}, status=400)
 
 
 @require_POST

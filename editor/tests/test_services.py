@@ -4,7 +4,8 @@ from editor import services
 from editor.models import Flow
 from library import services as library
 from library.services import LibraryError
-from library.tests.test_models import make_model
+from library.models import Component
+from library.tests.test_models import make_component, make_model
 
 
 class FlowTests(TestCase):
@@ -210,4 +211,178 @@ class ModelNodeTests(TestCase):
         library.delete_model(gone.pk)
         self.assertEqual(
             services.catalog_models(sent), {str(plate.pk): {"name": "Плита", "url": plate.viewer_url}}
+        )
+
+
+def component(node_id, source=None, **params):
+    defaults = {"component_id": None, "cut": "component", "cut_model_id": None, "position": [0, 0, 0], "rotation": [0, 0, 0]}
+    return node(node_id, "component", source, **defaults | params)
+
+
+class ComponentNodeTests(TestCase):
+    def test_instance_params_are_stored_and_returned(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            component("a", "s"),
+            component("b", "a", component_id=3, cut="none", position=[1, 2.5, -3], rotation=[0, 90, 0]),
+            component("c", "b", component_id=3, cut="model", cut_model_id=8),
+            node("r", "result", "c"),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_invalid_instance_params_are_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "нет ссылки на компонент": node("a", "component", cut="none", cut_model_id=None, position=[0, 0, 0], rotation=[0, 0, 0]),
+            "идентификатор строкой": component("a", component_id="3"),
+            "нет режима выреза": node("a", "component", component_id=None, position=[0, 0, 0], rotation=[0, 0, 0]),
+            "неизвестный режим выреза": component("a", cut="auto"),
+            "режим выреза списком": component("a", cut=["none"]),
+            "другая модель без модели": component("a", cut="model"),
+            "модель выреза строкой": component("a", cut="model", cut_model_id="8"),
+            "модель при вырезе из компонента": component("a", cut_model_id=8),
+            "модель без выреза": component("a", cut="none", cut_model_id=8),
+            "две координаты": component("a", position=[0, 0]),
+            "нет поворота": node("a", "component", component_id=None, cut="none", cut_model_id=None, position=[0, 0, 0]),
+        }
+        for label, broken in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), broken))
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
+
+    def test_flow_does_not_block_deleting_its_component(self):
+        flow = services.create_flow("Пол")
+        hatch = make_component("Люк")
+        sent = graph(start(), component("a", "s", component_id=hatch.pk))
+        services.save_graph(flow.pk, sent)
+        library.delete_component(hatch.pk)
+        services.save_graph(flow.pk, sent)
+        self.assertEqual(services.catalog_components(sent), {})
+
+    def test_graph_stays_savable_when_catalog_base_becomes_the_chosen_cutout(self):
+        flow = services.create_flow("Пол")
+        hatch = make_component("Люк")
+        sent = graph(start(), component("a", "s", component_id=hatch.pk, cut="model", cut_model_id=hatch.model_id))
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+
+def instance(component_id, cut="component", cut_model_id=None):
+    return {"component_id": component_id, "cut": cut, "cut_model_id": cut_model_id}
+
+
+class InstanceTests(TestCase):
+    def test_component_choice_lists_components_by_name_and_marks_those_without_base(self):
+        hatch = make_component("Люк")
+        empty = Component.objects.create(name="Заготовка люка")
+        only_cutout = Component.objects.create(name="Люк без детали", cutter=make_model("Проём"))
+        make_component("Решётка")
+        found = services.find_components("  ЛЮК ")
+        self.assertEqual(set(found), {hatch, empty, only_cutout})
+        self.assertEqual({item.name for item in found if item.model_id is None}, {"Заготовка люка", "Люк без детали"})
+        self.assertEqual(services.find_components("").count(), 4)
+
+    def test_empty_component_and_component_with_only_cutout_cannot_be_chosen(self):
+        empty = Component.objects.create(name="Заготовка люка")
+        only_cutout = Component.objects.create(name="Люк без детали", cutter=make_model("Проём"))
+        for bare in (empty, only_cutout):
+            for cut in ("component", "none"):
+                with self.subTest(bare.name, cut=cut), self.assertRaisesMessage(LibraryError, "Нет основы"):
+                    services.resolve_instance(instance(bare.pk, cut))
+        with self.assertRaisesMessage(LibraryError, "Нет основы"):
+            services.resolve_instance(instance(only_cutout.pk, "model", make_model("Круг").pk))
+
+    def test_cutout_follows_the_mode_of_the_instance(self):
+        opening = make_model("Проём")
+        circle = make_model("Круг")
+        hatch = make_component("Люк", cutter=opening)
+        plain = make_component("Панель")
+        self.assertEqual(services.resolve_instance(instance(hatch.pk)), (hatch, hatch.model, opening))
+        self.assertEqual(services.resolve_instance(instance(plain.pk)), (plain, plain.model, None))
+        self.assertEqual(services.resolve_instance(instance(hatch.pk, "none")), (hatch, hatch.model, None))
+        self.assertEqual(services.resolve_instance(instance(hatch.pk, "model", circle.pk)), (hatch, hatch.model, circle))
+
+    def test_base_of_the_component_is_refused_as_its_cutout(self):
+        hatch = make_component("Люк", cutter=make_model("Проём"))
+        with self.assertRaisesMessage(LibraryError, "Смените или отключите вырез"):
+            services.resolve_instance(instance(hatch.pk, "model", hatch.model_id))
+
+    def test_base_of_another_component_is_accepted_as_cutout(self):
+        hatch = make_component("Люк")
+        grate = make_component("Решётка")
+        self.assertEqual(services.resolve_instance(instance(hatch.pk, "model", grate.model_id)).cutter, grate.model)
+
+    def test_choosing_cutout_in_node_leaves_catalog_component_unchanged(self):
+        opening = make_model("Проём")
+        hatch = make_component("Люк", cutter=opening)
+        services.instance_catalog(instance(hatch.pk, "model", make_model("Круг").pk))
+        services.instance_catalog(instance(hatch.pk, "none"))
+        hatch.refresh_from_db()
+        self.assertEqual(hatch.cutter, opening)
+
+    def test_lost_references_are_reported_without_falling_back_to_catalog_cutout(self):
+        hatch = make_component("Люк", cutter=make_model("Проём"))
+        circle = make_model("Круг")
+        lost = instance(hatch.pk, "model", circle.pk)
+        library.delete_model(circle.pk)
+        with self.assertRaisesMessage(LibraryError, "Модель выреза удалена"):
+            services.resolve_instance(lost)
+        with self.assertRaisesMessage(LibraryError, "Компонент удалён"):
+            services.resolve_instance(instance(hatch.pk + 100))
+        with self.assertRaisesMessage(LibraryError, "Выберите компонент"):
+            services.resolve_instance(instance(None))
+
+    def test_malformed_instance_is_refused_before_catalog_lookup(self):
+        hatch = make_component("Люк")
+        for broken in (instance(hatch.pk, "auto"), instance(hatch.pk, "model"), instance("x"), instance(hatch.pk, "none", 5)):
+            with self.subTest(broken), self.assertRaises(LibraryError):
+                services.instance_catalog(broken)
+
+    def test_instance_catalog_describes_component_and_models_the_preview_needs(self):
+        opening = make_model("Проём")
+        circle = make_model("Круг")
+        hatch = make_component("Люк", cutter=opening)
+        entry = {"name": "Люк", "url": hatch.get_absolute_url(), "base": hatch.model_id, "cutter": opening.pk}
+        described = lambda *models: {str(m.pk): {"name": m.name, "url": m.viewer_url} for m in models}
+        self.assertEqual(
+            services.instance_catalog(instance(hatch.pk)),
+            {"components": {str(hatch.pk): entry}, "models": described(hatch.model, opening)},
+        )
+        self.assertEqual(
+            services.instance_catalog(instance(hatch.pk, "model", circle.pk)),
+            {"components": {str(hatch.pk): entry}, "models": described(hatch.model, opening, circle)},
+        )
+
+    def test_flow_catalog_covers_components_bases_and_cutouts_that_still_exist(self):
+        opening = make_model("Проём")
+        circle = make_model("Круг")
+        gone = make_model("Квадрат")
+        plate = make_model("Плита")
+        hatch = make_component("Люк", cutter=opening)
+        bare = Component.objects.create(name="Заготовка люка")
+        sent = graph(
+            start(),
+            model("m", "s", model_id=plate.pk),
+            component("a", "m", component_id=hatch.pk),
+            component("b", "a", component_id=hatch.pk, cut="model", cut_model_id=circle.pk),
+            component("c", "b", component_id=bare.pk, cut="model", cut_model_id=gone.pk),
+            component("d", "c"),
+        )
+        library.delete_model(gone.pk)
+        self.assertEqual(
+            services.catalog_components(sent),
+            {
+                str(hatch.pk): {"name": "Люк", "url": hatch.get_absolute_url(), "base": hatch.model_id, "cutter": opening.pk},
+                str(bare.pk): {"name": "Заготовка люка", "url": bare.get_absolute_url(), "base": None, "cutter": None},
+            },
+        )
+        self.assertEqual(
+            set(services.catalog_models(sent)), {str(m.pk) for m in (plate, hatch.model, opening, circle)}
         )

@@ -19,7 +19,7 @@
     <button type="button" id="undo" title="Отменить" aria-label="Отменить" disabled>↶</button>
     <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled>↷</button>
   </header>
-  <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-csrf="{{ csrf_token }}">
+  <div id="board" data-save-url="{% url 'editor:flow_graph' flow.pk %}" data-instance-url="{% url 'editor:instance' %}" data-csrf="{{ csrf_token }}">
     <div id="world"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
     <div class="zoom">
       <button type="button" data-zoom="0.8" title="Уменьшить" aria-label="Уменьшить">−</button>
@@ -31,6 +31,17 @@
   <div id="flow-menu" hidden></div>
   <div id="flow-toast" role="status" hidden></div>
   {% include "library/_picker.html" %}
+  <dialog id="component-dialog" class="window small" aria-labelledby="component-title">
+    <div class="row">
+      <h2 id="component-title">Компонент из каталога</h2>
+      <button type="button" class="icon-button" title="Закрыть" aria-label="Закрыть" data-close>{% include "library/_icon.html" with icon="cancel" %}</button>
+    </div>
+    <form id="component-form" class="edit" hx-get="{% url 'editor:component_picker' %}" hx-target="#component-results"
+          hx-trigger="refresh, input delay:300ms from:#component-query">
+      <input type="search" id="component-query" name="q" placeholder="Поиск по названию" aria-label="Поиск компонента по названию">
+    </form>
+    <div id="component-results" class="picker-list"></div>
+  </dialog>
 </main>
 {{ flow.graph|json_script:"flow-graph" }}
 {{ catalog|json_script:"flow-catalog" }}
