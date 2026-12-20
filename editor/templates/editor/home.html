@@ -1,0 +1,16 @@
+{% extends "library/base.html" %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+  <div class="row"><h1>Редактор</h1></div>
+  <div class="modules">
+    <a class="module" href="{% url 'editor:flows' %}">
+      <svg viewBox="0 0 48 48"><path d="M4 18H18V30H4Z M30 6H44V18H30Z M30 30H44V42H30Z M18 24C25 24 23 12 30 12 M18 24C25 24 23 36 30 36"/></svg>
+      <h2>Генерация</h2>
+      <ul class="stats"><li>Соберите модель из моделей и компонентов на графе</li></ul>
+      <span>Открыть →</span>
+    </a>
+  </div>
+  </section>
+</main>
+{% endblock %}

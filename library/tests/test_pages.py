@@ -13,7 +13,7 @@ class NavigationTests(TestCase):
         self.assertContains(response, reverse("library:catalog"))
         self.assertNotContains(response, "Настройки")
         self.assertEqual(self.client.get("/admin/").status_code, 404)
-        self.assertContains(response, "<li>В разработке</li>")
+        self.assertNotContains(response, "В разработке")
 
     def test_tab_icon_is_served(self):
         page = self.client.get(reverse("library:home"))

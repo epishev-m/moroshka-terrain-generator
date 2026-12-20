@@ -1,0 +1,75 @@
+{% extends "library/base.html" %}
+{% load static %}
+{% block title %}Генерация{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'editor/editor.css' %}">
+<script type="module" src="{% static 'library/dialog.js' %}"></script>
+{% endblock %}
+{% block body %}
+<main class="workspace">
+  <section class="content">
+  <div class="row">
+    <h1>Флоу генерации</h1>
+    <button type="button" class="primary icon-button" aria-haspopup="dialog" data-dialog="create-dialog" title="Создать флоу" aria-label="Создать флоу">{% include "library/_icon.html" with icon="add" %}</button>
+  </div>
+  {% if not flows %}
+  <div class="empty">
+    <p>Флоу пока нет. Создайте первый: задайте название, и он откроется на холсте.</p>
+    <button type="button" class="primary with-icon" aria-haspopup="dialog" data-dialog="create-dialog">{% include "library/_icon.html" with icon="add" %}Создать флоу</button>
+  </div>
+  {% endif %}
+  <div class="grid">
+    {% for flow in flows %}
+    <article class="card flow-card">
+      <a href="{{ flow.get_absolute_url }}">
+        <div class="art">{% include "editor/_flow_art.html" %}</div>
+        <div class="info">
+          <small>Флоу</small>
+          <b>{{ flow.name }}</b>
+        </div>
+      </a>
+      <div class="toolbar">
+        <button type="button" class="icon-button" aria-haspopup="dialog" data-dialog="rename-{{ flow.pk }}-dialog" title="Переименовать" aria-label="Переименовать флоу «{{ flow.name }}»">{% include "library/_icon.html" with icon="edit" %}</button>
+        <button type="button" class="icon-button danger" aria-haspopup="dialog" data-dialog="delete-{{ flow.pk }}-dialog" title="Удалить" aria-label="Удалить флоу «{{ flow.name }}»">{% include "library/_icon.html" with icon="delete" %}</button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  </section>
+</main>
+<dialog id="create-dialog" class="window small" aria-labelledby="create-title"{% if failed == "create" %} data-open{% endif %}>
+  <div class="row"><h2 id="create-title">Новый флоу</h2></div>
+  <form method="post" action="{% url 'editor:flows' %}" class="edit">
+    {% csrf_token %}
+    {% if failed == "create" %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
+    <label>Название <input type="text" name="name" required maxlength="200" autocomplete="off" autofocus value="{% if failed == "create" %}{{ draft }}{% endif %}"></label>
+    <div class="toolbar">
+      <button class="primary with-icon">{% include "library/_icon.html" with icon="add" %}Создать</button>
+      <button type="button" data-close>Отмена</button>
+    </div>
+  </form>
+</dialog>
+{% for flow in flows %}
+<dialog id="rename-{{ flow.pk }}-dialog" class="window small" aria-labelledby="rename-{{ flow.pk }}-title"{% if failed == flow.pk %} data-open{% endif %}>
+  <div class="row"><h2 id="rename-{{ flow.pk }}-title">Переименовать флоу</h2></div>
+  <form method="post" action="{% url 'editor:flow_rename' flow.pk %}" class="edit">
+    {% csrf_token %}
+    {% if failed == flow.pk %}<p class="alert" role="alert">{{ error.message }}</p>{% endif %}
+    <label>Название <input type="text" name="name" required maxlength="200" autocomplete="off" autofocus value="{% if failed == flow.pk %}{{ draft }}{% else %}{{ flow.name }}{% endif %}"></label>
+    <div class="toolbar">
+      <button class="primary">Переименовать</button>
+      <button type="button" data-close>Отмена</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="delete-{{ flow.pk }}-dialog" class="window small confirm" aria-labelledby="delete-{{ flow.pk }}-title">
+  <div class="row"><h2 id="delete-{{ flow.pk }}-title">Удалить флоу «{{ flow.name }}»?</h2></div>
+  <p>Модели и изделия, сохранённые из него в каталог, останутся.</p>
+  <form method="post" action="{% url 'editor:flow_delete' flow.pk %}" class="toolbar">
+    {% csrf_token %}
+    <button class="danger with-icon">{% include "library/_icon.html" with icon="delete" %}Удалить</button>
+    <button type="button" data-close autofocus>Отмена</button>
+  </form>
+</dialog>
+{% endfor %}
+{% endblock %}

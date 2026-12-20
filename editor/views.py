@@ -1,0 +1,55 @@
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from library.services import LibraryError
+
+from . import services
+from .models import Flow
+
+NAV = {"crumb": "Редактор"}
+
+
+@require_GET
+def home(request):
+    return render(request, "editor/home.html", NAV)
+
+
+def _flows(request, **context):
+    return render(request, "editor/flows.html", {**NAV, "flows": Flow.objects.all(), **context})
+
+
+@require_http_methods(["GET", "POST"])
+def flows(request):
+    if request.method == "POST":
+        try:
+            created = services.create_flow(request.POST.get("name"))
+        except LibraryError as error:
+            return _flows(request, error=error, failed="create", draft=request.POST.get("name", ""))
+        return redirect(created)
+    return _flows(request)
+
+
+@require_GET
+def flow(request, pk):
+    return render(request, "editor/flow.html", {**NAV, "flow": get_object_or_404(Flow, pk=pk)})
+
+
+@require_POST
+def flow_rename(request, pk):
+    try:
+        services.rename_flow(pk, request.POST.get("name"))
+    except Flow.DoesNotExist:
+        raise Http404("Флоу не найден.") from None
+    except LibraryError as error:
+        return _flows(request, error=error, failed=pk, draft=request.POST.get("name", ""))
+    return redirect("editor:flows")
+
+
+@require_POST
+def flow_delete(request, pk):
+    try:
+        services.delete_flow(pk)
+    except Flow.DoesNotExist:
+        raise Http404("Флоу не найден.") from None
+    return redirect("editor:flows")

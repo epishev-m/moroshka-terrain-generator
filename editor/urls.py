@@ -1,0 +1,13 @@
+from django.urls import path
+
+from . import views
+
+app_name = "editor"
+
+urlpatterns = [
+    path("editor/", views.home, name="home"),
+    path("editor/generation/", views.flows, name="flows"),
+    path("editor/generation/<int:pk>/", views.flow, name="flow"),
+    path("editor/generation/<int:pk>/rename/", views.flow_rename, name="flow_rename"),
+    path("editor/generation/<int:pk>/delete/", views.flow_delete, name="flow_delete"),
+]

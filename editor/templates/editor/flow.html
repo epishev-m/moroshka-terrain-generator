@@ -1,0 +1,13 @@
+{% extends "library/base.html" %}
+{% load static %}
+{% block title %}{{ flow.name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'editor/editor.css' %}">{% endblock %}
+{% block body %}
+<main class="workspace flow-page">
+  <header class="flow-bar">
+    <a class="button" href="{% url 'editor:flows' %}">← Генерация</a>
+    <h1>{{ flow.name }}</h1>
+  </header>
+  <div id="board"></div>
+</main>
+{% endblock %}

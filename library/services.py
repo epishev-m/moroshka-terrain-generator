@@ -37,7 +37,7 @@ class LibraryError(Exception):
         self.dependencies = list(dependencies)
 
 
-def _clean_name(name):
+def clean_name(name):
     name = " ".join((name or "").split())
     if not name:
         raise LibraryError("Укажите название.")
@@ -61,14 +61,14 @@ def _chosen(model, pk, message):
 @transaction.atomic
 def create_collection(name, description=""):
     return Collection.objects.create(
-        name=_clean_name(name), description=description.strip()
+        name=clean_name(name), description=description.strip()
     )
 
 
 @transaction.atomic
 def update_collection(collection_id, name, description=""):
     collection = _locked(Collection, collection_id)
-    collection.name = _clean_name(name)
+    collection.name = clean_name(name)
     collection.description = description.strip()
     collection.save()
     return collection
@@ -224,7 +224,7 @@ def _model_from(source, name, saved_files):
         return _chosen(StlModel, source.model_id, f"{source.label}Выбранная модель не найдена.")
     model = _new_model(
         source.check,
-        name=_clean_name(source.name) if source.name.strip() else name,
+        name=clean_name(source.name) if source.name.strip() else name,
         stl_name=source.stl_name,
         preview_png=source.preview_png,
         allow_duplicate=source.allow_duplicate,
@@ -247,7 +247,7 @@ STALE_COLLECTION = "Выбранная коллекция не найдена. �
 
 def import_model(check, *, stl_name, preview_png, name, description="", allow_duplicate=False):
     """Создать модель из проверенного STL. Превью рисует браузер, без него модель не сохраняем."""
-    name = _clean_name(name)
+    name = clean_name(name)
     with _saving_files() as saved_files:
         model = _new_model(
             check,
@@ -268,7 +268,7 @@ def create_product(*, name, source=None, description="", collection_ids=()):
     Новая модель получает название изделия, описания у неё нет.
     При любом отказе не создаётся ничего.
     """
-    name = _clean_name(name)
+    name = clean_name(name)
     with _saving_files() as saved_files:
         collections = _chosen_many(Collection, collection_ids, STALE_COLLECTION)
         product = Product.objects.create(
@@ -285,7 +285,7 @@ def create_component(*, source, cutter_source=None, name, description=""):
 
     Отказ по любому из файлов не оставляет ни компонента, ни моделей, ни файлов.
     """
-    name = _clean_name(name)
+    name = clean_name(name)
     with _saving_files() as saved_files:
         model = _model_from(source, name, saved_files) if source is not None else None
         cutter = None
@@ -299,7 +299,7 @@ def create_component(*, source, cutter_source=None, name, description=""):
 
 
 def _update_common(resource, name, description):
-    resource.name = _clean_name(name)
+    resource.name = clean_name(name)
     resource.description = description.strip()
     resource.save()
     return resource

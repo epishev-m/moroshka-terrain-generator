@@ -15,7 +15,7 @@
 {# Смена темы стоит в одном месте на всех страницах: в правом верхнем углу. #}
 <button type="button" id="theme-toggle" class="theme" title="Сменить тему" aria-label="Сменить тему"><svg viewBox="0 0 48 48" aria-hidden="true" class="to-dark"><path d="M40 28A17 17 0 1 1 20 8a13 13 0 0 0 20 20Z"/></svg><svg viewBox="0 0 48 48" aria-hidden="true" class="to-light"><path d="M24 16a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M24 4V9 M24 39V44 M4 24H9 M39 24H44 M10 10l3.5 3.5 M34.5 34.5 38 38 M10 38l3.5-3.5 M34.5 13.5 38 10"/></svg></button>
 <div class="shell">
-  {# Логотип ведёт на экран разделов. Неактивные пункты стоят в конце списка. #}
+  {# Логотип ведёт на экран разделов. #}
   <nav class="nav" aria-label="Разделы">
     <a class="brand" href="{% url 'library:home' %}" title="Все разделы"><span class="mark"></span><span class="label">Terrain<b>Flow</b></span></a>
     <a href="{% url 'library:catalog' %}" title="Каталог"{% if crumb == "Каталог" %} class="on" aria-current="page"{% endif %}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M3 14 24 4 45 14 24 24Z M3 23 24 33 45 23 M3 32 24 42 45 32"/></svg><span class="label">Каталог</span></a>
@@ -29,7 +29,7 @@
       {% endfor %}
     </div>
     {% endif %}
-    <div class="soon" title="Конструктор — в разработке"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 14 24 4 43 14 24 24Z M5 14V34L24 44 43 34V14 M24 24V44"/></svg><span class="label">Конструктор</span></div>
+    <a href="{% url 'editor:home' %}" title="Редактор"{% if crumb == "Редактор" %} class="on" aria-current="page"{% endif %}><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 14 24 4 43 14 24 24Z M5 14V34L24 44 43 34V14 M24 24V44"/></svg><span class="label">Редактор</span></a>
     <div class="foot">
       <button type="button" id="nav-toggle" title="Свернуть или развернуть меню" aria-label="Свернуть или развернуть меню"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 12H41 M7 24H41 M7 36H41"/></svg><span class="label">Свернуть меню</span></button>
     </div>
