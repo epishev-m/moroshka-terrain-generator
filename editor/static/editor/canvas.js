@@ -12,7 +12,7 @@ const menu = document.getElementById("flow-menu");
 const toastBox = document.getElementById("flow-toast");
 const saveState = document.getElementById("save-state");
 
-const PORT_Y = 15;
+const PORT_Y = 42;
 const SAVE_DELAY = 400;
 const RETRY_DELAY = 3000;
 const HISTORY_LIMIT = 60;
@@ -257,6 +257,10 @@ function reportNote(node) {
   return `<p class="muted report">${size} мм</p>${state.warnings.map((text) => `<p class="report warn">${esc(text)}</p>`).join("")}`;
 }
 
+function headClass(node) {
+  return TYPES[node.type].folds ? `head state-${status(node).state}` : "head";
+}
+
 function footer(node) {
   const state = status(node);
   const text =
@@ -264,7 +268,7 @@ function footer(node) {
       ? state.error
       : state.state === "preview"
         ? chainParts(node).length
-          ? "Предварительный вид"
+          ? "Требуется пересчёт"
           : "Ожидает настройки"
         : STATE_TEXTS[state.state] + (state.empty ? " · геометрии нет" : "");
   const link = state.state === "error" && state.link ? ` <a href="${esc(state.link)}" target="_blank">Открыть компонент</a>` : "";
@@ -275,7 +279,10 @@ function footer(node) {
 function showStates() {
   for (const node of graph.nodes) {
     const el = element(node);
-    const old = el?.querySelector("footer");
+    const head = el?.querySelector(".head");
+    if (!head) continue;
+    head.className = headClass(node);
+    const old = el.querySelector("footer");
     if (!old) continue;
     old.outerHTML = footer(node);
     const pad = el.querySelector(".pad");
@@ -654,6 +661,10 @@ function card(node) {
     (other) => other.input === node.id || Object.values(other.links ?? {}).some((link) => link.node === node.id && !link.param),
   );
   const outPort = type.output ? `<button type="button" class="port out${fed ? " linked" : ""}" data-data="${type.output}" title="Потянуть связь"></button>` : "";
+  const io =
+    inPort || outPort
+      ? `<div class="io">${inPort}${outPort}</div>`
+      : "";
   const fold = type.folds
     ? `<button type="button" data-act="fold" title="${node.collapsed ? "Развернуть" : "Свернуть"}" aria-label="${node.collapsed ? "Развернуть" : "Свернуть"}">${node.collapsed ? "▸" : "▾"}</button>`
     : "";
@@ -662,10 +673,10 @@ function card(node) {
       ? '<button type="button" data-act="run" title="Запустить ветки старта" aria-label="Запустить ветки старта">▶</button>'
       : "";
   const pad = type.folds && !node.collapsed ? `<div class="pad">${content(node)}</div>${footer(node)}` : "";
-  const size = (node.width ? `;width:${node.width}px` : "") + (node.height && !node.collapsed ? `;height:${node.height}px` : "");
-  const grip = type.folds ? '<div class="grip" title="Изменить размер"></div>' : "";
+  const size = (node.width ? `;width:${node.width}px;max-width:none` : "") + (node.height && !node.collapsed ? `;height:${node.height}px` : "");
+  const grip = type.folds && !node.collapsed ? '<div class="grip" title="Изменить размер"></div>' : "";
   return `<article class="node ${node.type}" data-id="${esc(node.id)}" style="left:${node.x}px;top:${node.y}px${size}">
-${inPort}${outPort}<div class="head">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${pad}${grip}</article>`;
+<div class="${headClass(node)}">${fold}<span>${esc(label(node))}</span>${run}<button type="button" data-act="more" title="Меню ноды" aria-label="Меню ноды">···</button></div>${io}${pad}${grip}</article>`;
 }
 
 function paint() {
@@ -1008,7 +1019,7 @@ document.addEventListener("pointermove", (event) => {
     const height = Math.round(Math.max(MIN_HEIGHT, drag.origin[1] + (at[1] - drag.from[1]) / view.scale));
     Object.assign(drag.resize, { width, height });
     drag.moved = true;
-    Object.assign(element(drag.resize).style, { width: width + "px", height: height + "px" });
+    Object.assign(element(drag.resize).style, { width: width + "px", maxWidth: "none", height: height + "px" });
     lines();
     drawThumbs(element(drag.resize));
     return;

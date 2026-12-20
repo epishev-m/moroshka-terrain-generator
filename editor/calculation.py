@@ -174,8 +174,9 @@ def _ordered(graph, targets=None):
     wanted = reachable if targets is None else _chains(graph, [n for n in starts if n["id"] in targets])
     order, seen = [], set()
 
+    # Ноды без основного входа считаются, если от них через параметры зависит нода цепочки старта.
     def visit(node_id):
-        if node_id in seen or node_id not in reachable:
+        if node_id in seen or node_id not in by_id:
             return
         seen.add(node_id)
         for source in dependencies(by_id[node_id]):

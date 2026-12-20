@@ -414,6 +414,15 @@ class ParameterLinkCalculationTests(ComponentCase):
         calculation.calculate(self.flow.pk, {"s"})
         self.assertEqual(self.kinds(), {"s": "actual", "t": "actual", "p": "actual", "a": "actual"})
 
+    def test_linked_node_without_input_is_calculated(self):
+        self.save(
+            start(),
+            model_node("p", None, self.part),
+            services_linked(model_node("a", "s", None), model_id="p"),
+        )
+        self.run_all()
+        self.assertEqual(self.kinds(), {"s": "actual", "p": "actual", "a": "actual"})
+
     def test_parameter_output_gives_catalog_model_or_what_came_to_parameter(self):
         self.save(
             start(),

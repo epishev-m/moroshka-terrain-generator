@@ -19,16 +19,24 @@
 #board .zoom { position: absolute; right: 20px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 9px; box-shadow: 0 4px 16px var(--shadow); }
 #board .zoom button { padding: 8px 12px; }
 
-.node { position: absolute; width: 260px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px var(--shadow); cursor: default; font: 13px/1.4 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
+.node { position: absolute; width: fit-content; min-width: 150px; max-width: 260px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px var(--shadow); cursor: default; font: 13px/1.4 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
 .node.start { width: 172px; background: #1a4939; color: white; border-color: transparent; }
-.node .head { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 10px; cursor: move; font-size: 14px; font-weight: 650; }
+.node .head { box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--border); border-radius: 12px 12px 0 0; background: var(--soft); cursor: move; font-size: 14px; font-weight: 650; }
 .node .head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node .head button { padding: 1px 5px; background: transparent; border-color: transparent; color: inherit; }
 .node .head button:hover { background: #87b89055; }
 .node .pad { padding: 6px 10px; }
 .node .pad:empty { display: none; }
 .node summary { padding: 3px 0; font-weight: 550; cursor: pointer; }
-.node .port { position: absolute; top: 15px; z-index: 1; width: 13px; height: 13px; padding: 0; border: 2px solid var(--brand); border-radius: 50%; background: var(--surface); transform: translateY(-50%); cursor: crosshair; }
+/* Высота шапки 30px и строки портов 24px: центр строки совпадает с PORT_Y в canvas.js. */
+.node .io { height: 24px; }
+/* У развёрнутой ноды порты стоят на краю содержимого, отдельная строка под ними не нужна. */
+.node:has(.pad:not(:empty)) .io { height: 0; }
+/* Старт — одна строка без шапки: выход стоит напротив названия. */
+.node.start .head { height: 36px; color: inherit; background: transparent; border: 0; border-radius: inherit; }
+.node.start .io { height: 0; }
+.node.start .port { top: 18px; }
+.node .port { position: absolute; top: 42px; z-index: 1; width: 13px; height: 13px; padding: 0; border: 2px solid var(--brand); border-radius: 50%; background: var(--surface); transform: translateY(-50%); cursor: crosshair; }
 .node .port.out { right: -7px; }
 .node .port.in { left: -7px; }
 .node .port.linked { background: var(--brand); }
@@ -80,6 +88,11 @@
 .node footer { padding: 5px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .node footer.actual { color: var(--brand); }
 .node footer.error, .node footer.blocked, .node .report.warn { color: var(--alert-text); }
+.node .head[class*="state-"], .node footer { background: var(--chip); }
+.node .head.state-actual, .node footer.actual { background: var(--soft); }
+.node .head.state-running, .node footer.running { background: var(--warn); }
+.node .head.state-error, .node .head.state-blocked, .node footer.error, .node footer.blocked { background: var(--alert); color: var(--alert-text); }
+.node footer { border-radius: 0 0 12px 12px; }
 .node footer.running { animation: node-running 1s ease-in-out infinite alternate; }
 @keyframes node-running { to { opacity: .45; } }
 .node .art small { position: absolute; left: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 11px; }
