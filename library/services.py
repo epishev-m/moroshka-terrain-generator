@@ -75,6 +75,12 @@ def update_collection(collection_id, name, description=""):
 
 
 @transaction.atomic
+def unlink_collection_product(collection_id, product_id):
+    collection = _locked(Collection, collection_id)
+    collection.products.remove(collection.products.get(pk=product_id))
+
+
+@transaction.atomic
 def delete_collection(collection_id):
     _locked(Collection, collection_id).delete()
 

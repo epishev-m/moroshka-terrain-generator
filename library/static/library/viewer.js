@@ -119,9 +119,8 @@ export function createViewer(container) {
     flight = 0;
   }
 
-  // Перелёт идёт по углам орбиты, а не по прямой: расстояние до модели
-  // не меняется и горизонт не заваливается, как при обычном вращении.
-  function flyTo(direction) {
+  // Поворот по углам орбиты сохраняет горизонт даже при смене масштаба.
+  function flyTo(direction, { resetView = false } = {}) {
     stopFlight();
     const from = orbitAngles();
     const [x, y, z] = direction;
@@ -131,7 +130,17 @@ export function createViewer(container) {
     const tilt = polar - from.polar;
     // Короткий поворот занимает меньше времени, чтобы не казаться вязким.
     const duration = 250 + 250 * Math.min(1, Math.max(Math.abs(turn), Math.abs(tilt)) / Math.PI);
-    animate(duration, (eased) => setOrbit(from.azimuth + turn * eased, from.polar + tilt * eased, from.radius));
+    const target = controls.target.clone();
+    const distance = resetView ? fitDistance(geometry, camera.aspect) : from.radius;
+    animate(resetView ? 400 : duration, (eased) => {
+      if (resetView && eased === 1) {
+        resetCamera();
+        render();
+        return;
+      }
+      if (resetView) controls.target.copy(target).multiplyScalar(1 - eased);
+      setOrbit(from.azimuth + turn * eased, from.polar + tilt * eased, THREE.MathUtils.lerp(from.radius, distance, eased));
+    });
   }
 
   function animate(duration, apply) {
@@ -194,20 +203,11 @@ export function createViewer(container) {
 
   const fitButton = addButton(
     "viewer-fit",
-    "Подогнать камеру под объект",
+    "Вернуть исходный вид",
     `${EXPAND}<rect x="9" y="9" width="6" height="6"/>`,
   );
-  // Направление взгляда сохраняется: сбрасываются только сдвиг и масштаб.
   fitButton.addEventListener("click", () => {
-    if (!geometry) return;
-    stopFlight();
-    const { azimuth, polar, radius } = orbitAngles();
-    const target = controls.target.clone();
-    const zoom = fitDistance(geometry, camera.aspect) - radius;
-    animate(400, (eased) => {
-      controls.target.copy(target).multiplyScalar(1 - eased);
-      setOrbit(azimuth, polar, radius + zoom * eased);
-    });
+    if (geometry) flyTo(VIEW_DIRECTION, { resetView: true });
   });
 
   function render() {
@@ -230,14 +230,18 @@ export function createViewer(container) {
   controls.addEventListener("change", render);
   new ResizeObserver(resize).observe(container);
 
+  function resetCamera() {
+    frame(camera, geometry, container.clientWidth / container.clientHeight || 1);
+    controls.target.set(0, 0, 0);
+    controls.update();
+  }
+
   // Без модели окно просмотра выглядит так же, как с ней: фон, куб ориентации, вращение.
   function show(nextGeometry) {
     stopFlight();
     geometry = nextGeometry;
     scene = buildScene(geometry, camera);
-    frame(camera, geometry, container.clientWidth / container.clientHeight || 1);
-    controls.target.set(0, 0, 0);
-    controls.update();
+    resetCamera();
     resize();
   }
 

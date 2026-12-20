@@ -90,7 +90,25 @@ class CollectionAdminTests(AdminCase):
         )
         collection.refresh_from_db()
         self.assertEqual(collection.description, "Новое")
-        self.assertContains(self.get("view", collection.pk), "Изделие «Каменная кладка»")
+        card = self.get("view", collection.pk)
+        self.assertNotContains(card, "Использование")
+        self.assertContains(card, '<details class="usage-section" open>')
+        self.assertContains(card, '<summary><h3 class="caption">Изделия</h3></summary>')
+        self.assertContains(card, "<dd>Каменная кладка</dd>")
+
+    def test_unlink_product_keeps_other_collections(self):
+        collection = services.create_collection("Лес")
+        other = services.create_collection("Поле")
+        product = make_product(collections=[collection, other])
+        card = self.get("view", collection.pk)
+        self.assertContains(card, f'href="{product.get_absolute_url()}"')
+        self.assertContains(card, f'data-dialog="unlink-product-{product.pk}-dialog"')
+        self.assertContains(card, f'Отвязать изделие «{product.name}» от коллекции «Лес»?')
+        url = card.wsgi_request.get_full_path()
+        response = self.post("unlink_product", collection.pk, headers=HTMX, product_id=product.pk, next=url)
+        self.assertEqual(response["HX-Redirect"], url)
+        self.assertEqual(list(product.collections.all()), [other])
+        self.assertNotContains(self.client.get(url), 'class="usage-section"')
 
     def test_delete_asks_first_and_keeps_tiles(self):
         collection = services.create_collection("Катакомбы")

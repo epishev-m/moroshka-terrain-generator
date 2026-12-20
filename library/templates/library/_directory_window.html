@@ -29,13 +29,16 @@
       <div class="actions">
         <a class="button danger with-icon" href="?mode=delete&amp;id={{ record.id }}{{ search_suffix }}" data-dialog="delete-dialog">{% include "library/_icon.html" with icon="delete" %}Удалить</a>
       </div>
+      {% if related %}
+      <div class="file divided">
+        <details class="usage-section" open>
+          <summary><h3 class="caption">Изделия</h3></summary>
+          {% for product in related %}
+            {% include "library/_usage_item.html" with item=product kind="изделия" target="product" collection=record only %}
+          {% endfor %}
+        </details>
+      </div>
       {% endif %}
-      {% if record %}
-      <div class="file divided"><h3 class="caption">Использование</h3></div>
-      <dl class="facts aligned">
-        <dt>Изделий</dt><dd>{{ record.product_count }}</dd>
-      </dl>
-      {% if related %}{% include "library/_admin_related.html" %}{% endif %}
       <small data-save-status role="status"></small>
       {% else %}
       <div class="actions">
@@ -47,6 +50,21 @@
   </form>
 </dialog>
 {% if record %}
+{% for product in related %}
+<dialog id="unlink-product-{{ product.pk }}-dialog" class="window small confirm" aria-labelledby="unlink-product-{{ product.pk }}-title">
+  <div class="row"><h2 id="unlink-product-{{ product.pk }}-title">Отвязать изделие «{{ product.name }}» от коллекции «{{ record.name }}»?</h2></div>
+  <p>Изделие останется в библиотеке.</p>
+  <form method="post" class="toolbar">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="unlink_product">
+    <input type="hidden" name="id" value="{{ record.pk }}">
+    <input type="hidden" name="product_id" value="{{ product.pk }}">
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <button class="danger with-icon">{% include "library/_icon.html" with icon="cancel" %}Отвязать</button>
+    <button type="button" data-close autofocus>Отмена</button>
+  </form>
+</dialog>
+{% endfor %}
 <dialog id="delete-dialog" class="window small confirm" aria-labelledby="delete-title"{% if mode == "delete" %} data-open{% endif %}>
   {% if mode == "delete" %}{% include "library/_admin_error.html" %}{% endif %}
   <div class="row"><h2 id="delete-title">Удалить коллекцию «{{ record.name }}»?</h2></div>

@@ -624,7 +624,7 @@ def _admin(request, title, body, load, actions=None):
             if request.headers.get("X-Autosave"):
                 return _autosave_response()
             destination = _local_path(request.POST.get("next")) or back
-            if destination and request.POST.get("action") in ("update", "delete"):
+            if destination and request.POST.get("action") in ("update", "delete", "unlink_product"):
                 if htmx:
                     return HttpResponse(headers={"HX-Redirect": redirect(destination).url})
                 return redirect(destination)
@@ -673,7 +673,8 @@ def admin_collections(request):
         record = None
         if mode in ("view", "edit", "delete"):
             record = collections.filter(pk=mode_id).first()
-            related = [f"Изделие «{product.name}»" for product in Product.objects.filter(collections=mode_id)]
+            if record:
+                related = record.products.all()
         return {
             "collections": _with_cover(collections.filter(name_normalized__contains=query)),
             "record": record,
@@ -692,6 +693,10 @@ def admin_collections(request):
                 pk, post.get("name"), post.get("description", "")
             ),
             "edit",
+        ),
+        "unlink_product": (
+            lambda post, pk: services.unlink_collection_product(pk, _int(post.get("product_id"))),
+            "view",
         ),
         "delete": (lambda post, pk: services.delete_collection(pk), "delete"),
     }
