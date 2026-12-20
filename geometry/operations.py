@@ -22,6 +22,26 @@ def place_model(working, model, position, rotation):
     return _stl(_union(_solid(_read(working, "Рабочая копия"), "Рабочая копия"), _solid(placed, "Модель")))
 
 
+def place_component(working, base, cutter, position, rotation):
+    """Вычесть вырез из рабочей копии и объединить её с основой в одном положении и повороте.
+
+    Вырез None и пустая рабочая копия пропускают вычитание.
+    """
+    if cutter is not None and bytes(cutter) == bytes(base):
+        raise OperationError("Вырез совпадает с основой компонента. Смените или отключите вырез.")
+    placement = _placement(position, rotation)
+    placed = _read(base, "Модель основы")
+    placed.apply_transform(placement)
+    if working is None:
+        return _stl(placed)
+    solid = _solid(_read(working, "Рабочая копия"), "Рабочая копия")
+    if cutter is not None:
+        cut = _read(cutter, "Модель выреза")
+        cut.apply_transform(placement)
+        solid = solid - _solid(cut, "Модель выреза", "Вычитание")
+    return _stl(_union(solid, _solid(placed, "Модель основы")))
+
+
 def _read(stl_bytes, title):
     try:
         mesh = _load(stl_bytes)
@@ -39,12 +59,12 @@ def _placement(position, rotation):
     return turn
 
 
-def _solid(mesh, title):
+def _solid(mesh, title, action="Объединение"):
     # Импорт движка отложен: библиотеке без редактора он не нужен.
     import manifold3d
 
     failure = OperationError(
-        f"Объединение не удалось: {title.lower()} не замкнута. Исправьте STL и замените файл в каталоге."
+        f"{action} не удалось: {title.lower()} не замкнута. Исправьте STL и замените файл в каталоге."
     )
     try:
         solid = manifold3d.Manifold(
