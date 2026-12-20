@@ -31,6 +31,12 @@ CUT_MODES = (CUT_FROM_COMPONENT, CUT_NONE, CUT_MODEL)
 
 Instance = namedtuple("Instance", "component base cutter")
 
+
+class NoBase(LibraryError):
+    def __init__(self, component):
+        super().__init__("Нет основы.")
+        self.component = component
+
 NODE_TYPES = {
     START: {"input": False, "output": True},
     RESULT: {"input": True, "output": False},
@@ -241,7 +247,7 @@ def resolve_instance(params):
     if component is None:
         raise LibraryError("Компонент удалён из каталога. Выберите заново.")
     if component.model is None:
-        raise LibraryError("Нет основы.")
+        raise NoBase(component)
     cutter = None
     if params["cut"] == CUT_FROM_COMPONENT:
         cutter = component.cutter

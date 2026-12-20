@@ -224,7 +224,8 @@ function footer(node) {
           ? "Предварительный вид"
           : "Ожидает настройки"
         : STATE_TEXTS[state.state] + (state.empty ? " · геометрии нет" : "");
-  return `<footer class="${esc(state.state)}">● ${esc(text)}</footer>`;
+  const link = state.state === "error" && state.link ? ` <a href="${esc(state.link)}" target="_blank">Открыть компонент</a>` : "";
+  return `<footer class="${esc(state.state)}">● ${esc(text)}${link}</footer>`;
 }
 
 // Карточки не перерисовываются целиком: опрос не должен сбивать ввод и перетаскивание.
