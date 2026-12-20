@@ -89,7 +89,7 @@ const ids=data.map((d,i)=>i).filter(i=>{
   && name.toLowerCase().includes(query.value.toLowerCase().trim())
 })
 summary.innerHTML='Найдено '+ids.length+' · Демо-данные'+(ids.length?'':' <button onclick="resetFilters(0)">Сбросить фильтры</button>')
-grid.innerHTML=ids.map(i=>{let [name,t,m]=data[i];return '<button class="card" onclick="showItem('+i+')">'+art(i)+'<div class="info"><small>'+singular[t]+(t===0?' · 1×1':'')+'</small><b>'+name+'</b><span class="chip">'+m+'</span></div></button>'}).join('')
+grid.innerHTML=ids.map(i=>{let [name,t,m]=data[i];return '<button class="card" onclick="showItem('+i+')">'+art(i)+'<div class="info"><small>'+singular[t]+'</small><b>'+name+'</b><span class="chip">'+m+'</span></div></button>'}).join('')
 }
 function inspectEntry(i){
  const name=collections[i+1]

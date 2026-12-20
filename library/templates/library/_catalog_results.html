@@ -17,7 +17,7 @@
       {% if shown.preview %}<img src="{{ shown.preview_url }}" alt="" loading="lazy">{% endif %}
     </div>
     <div class="info">
-      <small>{{ resource.kind_label }}{% if chosen_type == "products" %} · 1×1{% endif %}</small>
+      <small>{{ resource.kind_label }}</small>
       <b>{{ resource.name }}</b>
       {% if chosen_type == "products" and not shown %}<span class="chip">Без модели</span>{% endif %}
     </div>
