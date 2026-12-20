@@ -38,6 +38,8 @@ export function createRenderer(options) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, ...options });
   // Сжимает яркие участки вместо обрезки в белое.
   renderer.toneMapping = THREE.NeutralToneMapping;
+  // Предварительный вид фаски в редакторе срезает модель плоскостями материала.
+  renderer.localClippingEnabled = true;
   return renderer;
 }
 

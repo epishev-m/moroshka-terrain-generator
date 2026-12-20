@@ -21,12 +21,12 @@ from library.services import LibraryError
 
 from . import results
 from .models import Flow, NodeState
-from .services import COMPONENT, CUT_NONE, MODEL, RESULT, START, NoBase, dependencies, resolve_instance, resolve_links
+from .services import CHAMFER, COMPONENT, CUT_NONE, MODEL, MOUNT_HOLES, PRODUCT_RESULT, RESULT, START, NoBase, catalog_components, dependencies, resolve_instance, resolve_links
 
 logger = logging.getLogger(__name__)
 
 # Меняется вместе с изменением операций, чтобы прежние результаты устарели.
-KEY_VERSION = 1
+KEY_VERSION = 2
 
 PREVIEW = "preview"
 RUNNING = "running"
@@ -80,6 +80,18 @@ def _run_model(working, params, read, linked):
     return geometry.place_model(working, model, params["position"], params["rotation"])
 
 
+def _run_mount_holes(working, params, read, linked):
+    if "model_id" in linked:
+        if linked["model_id"] is None:
+            raise CalculationError(LINKED_EMPTY)
+        cutter = linked["model_id"]
+    elif params["model_id"] is None:
+        raise CalculationError("Выберите вырез гнезда из каталога.")
+    else:
+        cutter = read(params["model_id"])
+    return geometry.cut_side_sockets(working, cutter, params["per_side"])
+
+
 def _check_model(params):
     if params["model_id"] is not None and not StlModel.objects.filter(pk=params["model_id"]).exists():
         raise CalculationError(MODEL_LOST)
@@ -95,6 +107,8 @@ def _instance(params):
 
 
 def _instance_models(params):
+    if params["component_id"] is None:
+        return [params.get("base_model_id"), params["cut_model_id"]]
     try:
         instance = _instance(params)
     except CalculationError:
@@ -108,6 +122,19 @@ def _check_component(params):
 
 
 def _run_component(working, params, read, linked):
+    if params["component_id"] is None:
+        parts = []
+        for role in ("base", "cut"):
+            key = f"{role}_model_id"
+            part = linked.get(key)
+            if key in linked and part is None:
+                raise CalculationError(LINKED_EMPTY)
+            if part is None and params.get(key) is not None:
+                part = read(params[key])
+            parts.append(part)
+        if parts[0] is None:
+            raise CalculationError("Выберите компонент из каталога.")
+        return geometry.place_component(working, *parts, params["position"], params["rotation"])
     instance = _instance(params)
     if "cut_model_id" in linked:
         cutter = linked["cut_model_id"]
@@ -125,6 +152,7 @@ def _run_component(working, params, read, linked):
 OPERATIONS = {
     START: Operation(run=lambda working, params, read, linked: None),
     RESULT: Operation(reports=True),
+    PRODUCT_RESULT: Operation(reports=True),
     MODEL: Operation(
         reads=lambda params: [params["model_id"]],
         settings=lambda params: {"position": _vector(params["position"]), "rotation": _vector(params["rotation"])},
@@ -134,6 +162,7 @@ OPERATIONS = {
     COMPONENT: Operation(
         reads=_instance_models,
         settings=lambda params: {
+            "base_model_id": params.get("base_model_id"),
             "component_id": params["component_id"],
             "cut": params["cut"],
             "cut_model_id": params["cut_model_id"],
@@ -142,6 +171,16 @@ OPERATIONS = {
         },
         run=_run_component,
         check=_check_component,
+    ),
+    CHAMFER: Operation(
+        settings=lambda params: {"size": float(params["size"])},
+        run=lambda working, params, read, linked: geometry.chamfer_bottom(working, params["size"]),
+    ),
+    MOUNT_HOLES: Operation(
+        reads=lambda params: [params["model_id"]],
+        settings=lambda params: {"per_side": params["per_side"], "model_id": params["model_id"]},
+        run=_run_mount_holes,
+        check=_check_model,
     ),
 }
 
@@ -189,9 +228,33 @@ def _ordered(graph, targets=None):
     return order
 
 
+def _component_graph(graph):
+    graph = resolve_links(graph)
+    catalog = catalog_components(graph)
+    nodes = []
+    for node in graph["nodes"]:
+        component = catalog.get(str(node["params"].get("component_id"))) if node["type"] == COMPONENT else None
+        if component:
+            params = dict(node["params"])
+            links = dict(node.get("links", {}))
+            if component["cutter"]:
+                params.update(cut="component", cut_model_id=None)
+                links.pop("cut_model_id", None)
+            if component["base"]:
+                links.pop("base_model_id", None)
+                params.pop("base_model_id", None)
+            elif params.get("base_model_id") or "base_model_id" in links:
+                params["component_id"] = None
+                if component["cutter"]:
+                    params.update(cut="model", cut_model_id=component["cutter"])
+            node = {**node, "params": params, "links": links}
+        nodes.append(node)
+    return {**graph, "nodes": nodes}
+
+
 def node_keys(graph):
     """Ключи кэша нод по текущим хешам каталога. У ноды вне цепочки старта ключа нет."""
-    graph = resolve_links(graph)
+    graph = _component_graph(graph)
     order = _ordered(graph)
     ids = {model_id for node in order for model_id in OPERATIONS[node["type"]].reads(_local(node))}
     hashes = dict(StlModel.objects.filter(pk__in=ids - {None}).values_list("pk", "stl_sha256"))
@@ -248,24 +311,31 @@ def _is_actual(state, key):
 
 def calculate(flow_id, targets=None):
     """Рассчитать ветки стартов targets, без targets — все старты. Актуальные ноды пропускаются."""
-    graph = resolve_links(Flow.objects.get(pk=flow_id).graph)
+    _prepare(flow_id, targets)()
+
+
+def _prepare(flow_id, targets):
+    graph = _component_graph(Flow.objects.get(pk=flow_id).graph)
     order = _ordered(graph, targets)
     keys = node_keys(graph)
     stored = {state.node_id: state for state in NodeState.objects.filter(flow_id=flow_id)}
-    outputs = {
-        node["id"]: stored[node["id"]].output for node in order if _is_actual(stored.get(node["id"]), keys[node["id"]])
+    cached = {
+        node["id"]: stored[node["id"]] for node in order if _is_actual(stored.get(node["id"]), keys[node["id"]])
     }
-    pending = [node for node in order if node["id"] not in outputs]
-    # Файлы прежних результатов пересчитываемых нод и файлы, чьё состояние записать не удалось.
-    orphans = {stored[node["id"]].output for node in pending if node["id"] in stored}
+    orphans = {stored[node["id"]].output for node in order if node["id"] in stored}
     with transaction.atomic():
-        for node in pending:
+        for node in order:
             NodeState.objects.update_or_create(
                 flow_id=flow_id,
                 node_id=node["id"],
-                defaults={"state": NodeState.RUNNING, "key": keys[node["id"]], "output": "", "error": "", "report": {}},
+                defaults={"state": NodeState.RUNNING, "key": keys[node["id"]], "output": cached[node["id"]].output if node["id"] in cached else "", "error": "", "report": {}},
             )
-    for node in pending:
+    return lambda: _execute(flow_id, order, keys, cached, orphans)
+
+
+def _execute(flow_id, order, keys, cached, orphans):
+    outputs = {}
+    for node in order:
         key = keys[node["id"]]
         source = node.get("input")
         links = node.get("links", {})
@@ -275,6 +345,10 @@ def calculate(flow_id, targets=None):
         with results.holding(*held):
             if any(dependency not in outputs for dependency in dependencies(node)):
                 fields["state"] = NodeState.BLOCKED
+            elif node["id"] in cached:
+                previous = cached[node["id"]]
+                outputs[node["id"]] = previous.output
+                fields.update(output=previous.output, report=previous.report)
             else:
                 try:
                     linked = {name: outputs[linked] for name, linked in links.items()}
@@ -356,7 +430,7 @@ def node_states(flow):
     """
     keys = node_keys(flow.graph)
     stored = {state.node_id: state for state in flow.node_states.all()}
-    graph = resolve_links(flow.graph)
+    graph = _component_graph(flow.graph)
     errors = _catalog_errors(graph)
     halted = _after(graph, errors)
     return {
@@ -406,16 +480,24 @@ def _spawn(job):
 
 
 def start(flow_id, targets=None):
-    """False: расчёт этого флоу уже идёт, новый не запущен."""
-    Flow.objects.get(pk=flow_id)
+    """Вернуть начальные состояния нод или None, если расчёт уже идёт."""
+    flow = Flow.objects.get(pk=flow_id)
     with _active_lock:
         if flow_id in _active:
-            return False
+            return None
         _active.add(flow_id)
+
+    try:
+        execute = _prepare(flow_id, targets)
+        initial_states = node_states(flow)
+    except Exception:
+        with _active_lock:
+            _active.discard(flow_id)
+        raise
 
     def job():
         try:
-            calculate(flow_id, targets)
+            execute()
         except Flow.DoesNotExist:
             pass
         finally:
@@ -426,4 +508,4 @@ def start(flow_id, targets=None):
                 connection.close()
 
     _spawn(job)
-    return True
+    return initial_states

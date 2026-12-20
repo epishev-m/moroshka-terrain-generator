@@ -64,11 +64,7 @@
       <button type="button" class="icon-button" title="Развернуть" aria-label="Развернуть" data-expand>⛶</button>
       <button type="button" class="icon-button" title="Закрыть" aria-label="Закрыть" data-close>{% include "library/_icon.html" with icon="cancel" %}</button>
     </div>
-    <div class="row step-modes">
-      <button type="button" data-mode="before" aria-pressed="false">До</button>
-      <button type="button" data-mode="after" aria-pressed="true">После</button>
-      <small>Потяните для вращения · Колесо меняет масштаб</small>
-    </div>
+    <small>Потяните для вращения · Колесо меняет масштаб</small>
     <div class="viewer"><small class="step-kind"></small></div>
     <div class="row">
       <small class="step-note" role="status"></small>
@@ -78,7 +74,5 @@
 </main>
 {{ flow.graph|json_script:"flow-graph" }}
 {{ catalog|json_script:"flow-catalog" }}
-{{ saved|json_script:"flow-saved" }}
-{{ collections|json_script:"flow-collections" }}
 <script type="module" src="{% static 'editor/canvas.js' %}"></script>
 {% endblock %}

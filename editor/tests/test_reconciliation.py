@@ -74,7 +74,7 @@ class StaleResultTests(ReconciliationCase):
         kinds = self.kinds()
         self.assertEqual([kinds[key] for key in ("a", "r", "b", "r2")], ["stale"] * 4)
         self.assertEqual([kinds[key] for key in ("s", "s2", "d", "r3")], ["actual"] * 4)
-        self.assertEqual(saving.save_result(self.flow.pk, "r3", preview_png=PNG).model.name, "Паз")
+        self.assertEqual(saving.save_result(self.flow.pk, "r3", preview_png=PNG).name, "Паз")
 
     def test_base_change_makes_branches_with_instances_stale(self):
         self.save_branches()
@@ -85,7 +85,7 @@ class StaleResultTests(ReconciliationCase):
         self.assertEqual([kinds[key] for key in ("d", "r2")], ["actual", "actual"])
         self.refused("r")
 
-    def test_unlinked_cutout_affects_only_instance_that_takes_it_from_component(self):
+    def test_unlinked_catalog_cutout_activates_each_nodes_fallback(self):
         self.save(
             start(),
             model_node("a", "s", self.floor),
@@ -101,7 +101,7 @@ class StaleResultTests(ReconciliationCase):
         self.assertEqual(
             self.kinds(),
             {"s": "actual", "a": "actual", "c1": "stale", "r1": "stale",
-             "c2": "actual", "r2": "actual", "c3": "actual", "r3": "actual"},
+             "c2": "stale", "r2": "stale", "c3": "stale", "r3": "stale"},
         )
         self.run_all()
         self.assertEqual(set(self.kinds().values()), {"actual"})
@@ -115,7 +115,7 @@ class StaleResultTests(ReconciliationCase):
             library.update_model(model.pk, name=model.name + " новый")
         library.update_component(self.hatch.pk, name="Люк круглый", description="Описание")
         self.assertEqual(set(self.kinds().values()), {"actual"})
-        self.assertEqual(saving.save_result(self.flow.pk, "r", preview_png=PNG).model.name, "Пол с люком")
+        self.assertEqual(saving.save_result(self.flow.pk, "r", preview_png=PNG).name, "Пол с люком")
 
 
 class LostReferenceTests(ReconciliationCase):
@@ -164,6 +164,7 @@ class LostReferenceTests(ReconciliationCase):
         self.assertEqual(set(self.kinds().values()), {"preview"})
 
     def test_deleted_manual_cutout_is_a_lost_reference_without_fallback_to_component_cutout(self):
+        library.remove_component_cutter(self.hatch.pk)
         gone = self.import_model(box_stl((3, 3, 30)), name="Удаляемая")
         self.save_branches(cut="model", cut_model_id=gone.pk)
         self.run_all()
@@ -218,6 +219,7 @@ class BaseTests(ReconciliationCase):
         self.assertNotIn("link", self.states()["c"])
 
     def test_cutout_that_became_the_base_blocks_operation_and_other_branches_stay_available(self):
+        library.remove_component_cutter(self.hatch.pk)
         self.save_branches(cut="model", cut_model_id=self.slot.pk)
         self.run_all()
         library.set_component_model(self.hatch.pk, ModelSource(model_id=self.slot.pk))
@@ -230,7 +232,7 @@ class BaseTests(ReconciliationCase):
         self.run_all()
         kinds = self.kinds()
         self.assertEqual([kinds[key] for key in ("c", "r", "d", "r2")], ["error", "blocked", "actual", "actual"])
-        self.assertEqual(saving.save_result(self.flow.pk, "r2", preview_png=PNG).model.name, "Паз отдельно")
+        self.assertEqual(saving.save_result(self.flow.pk, "r2", preview_png=PNG).name, "Паз отдельно")
 
     def test_catalog_stl_stays_byte_for_byte_through_reconciliation(self):
         models = (self.floor, self.part, self.cutout, self.slot)

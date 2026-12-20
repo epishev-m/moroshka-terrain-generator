@@ -1,6 +1,3 @@
-// Окно просмотра шага. Поведение перенесено из mockups/editor.html, без размещения и выбора грани.
-
-import * as THREE from "three";
 import { createViewer } from "../library/viewer.js";
 import { assemble, centre, whenLoaded } from "./preview.js";
 
@@ -10,9 +7,9 @@ const stage = dialog.querySelector(".viewer");
 const kind = dialog.querySelector(".step-kind");
 const note = dialog.querySelector(".step-note");
 const expand = dialog.querySelector("[data-expand]");
-const modes = [...dialog.querySelectorAll("[data-mode]")];
 
 const KINDS = {
+  base: ["Модель основы", ""],
   actual: ["Рассчитанная геометрия", "Рассчитанная геометрия · Проверки CAD не подтверждают посадку при печати"],
   preview: ["Предварительный вид", "Предварительный вид · Расчёт не выполнен, геометрия может отличаться от результата"],
   failed: ["Не удалось загрузить модель", ""],
@@ -21,63 +18,38 @@ const KINDS = {
 
 let viewer;
 let describe;
-let step;
-let mode;
 let drawn;
-let layers;
 
-function showMode() {
-  if (!step[mode].parts.length) mode = "after";
-  for (const button of modes) {
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-    button.disabled = !step[button.dataset.mode].parts.length;
-  }
-  const state = !step.after.parts.length ? "empty" : !layers ? stage.dataset.kind : step[mode].exact ? "actual" : "preview";
-  if (layers) {
-    layers.before.visible = mode === "before";
-    layers.after.visible = mode === "after";
-    viewer.render();
-  }
-  if (!KINDS[state]) return;
+function showKind(state) {
   stage.dataset.kind = state;
-  [kind.textContent, note.textContent] = KINDS[state];
-}
-
-// Обе стороны стоят в одном кадре: при переключении «До» и «После» камера и модель не смещаются.
-function build() {
-  layers = { before: assemble(step.before.parts), after: assemble(step.after.parts) };
-  viewer.show(centre(new THREE.Group().add(layers.before, layers.after)));
-  showMode();
+  [kind.textContent, note.textContent] = KINDS[state] ?? ["", ""];
 }
 
 export function refreshStep() {
   if (!dialog.open) return;
-  step = describe();
+  const step = describe();
   if (!step) return dialog.close();
   title.textContent = step.title + " · 3D";
-  const key = JSON.stringify([step.before.parts, step.after.parts]);
-  if (key === drawn) return showMode();
+  const key = JSON.stringify([step.parts, step.kind]);
+  if (key === drawn) return;
   drawn = key;
-  layers = null;
   viewer.clear();
-  stage.dataset.kind = "";
-  kind.textContent = note.textContent = "";
-  showMode();
-  whenLoaded([...step.before.parts, ...step.after.parts]).then(
+  if (!step.parts.length) return showKind("empty");
+  showKind("");
+  whenLoaded(step.parts).then(
     () => {
-      if (drawn === key && dialog.open) build();
+      if (drawn !== key || !dialog.open) return;
+      viewer.show(centre(assemble(step.parts)));
+      showKind(step.kind);
     },
     () => {
-      if (drawn !== key) return;
-      stage.dataset.kind = "failed";
-      showMode();
+      if (drawn === key && dialog.open) showKind("failed");
     },
   );
 }
 
 export function openStep(read) {
   describe = read;
-  mode = "after";
   drawn = null;
   setExpanded(false);
   dialog.showModal();
@@ -94,14 +66,11 @@ function setExpanded(on) {
 dialog.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.dataset.mode) {
-    mode = button.dataset.mode;
-    showMode();
-  } else if (button === expand) setExpanded(!dialog.classList.contains("full"));
+  if (button === expand) setExpanded(!dialog.classList.contains("full"));
   else if ("close" in button.dataset) dialog.close();
 });
 
 dialog.addEventListener("close", () => {
-  layers = null;
+  drawn = null;
   viewer.clear();
 });

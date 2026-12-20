@@ -19,8 +19,11 @@ from .models import Flow
 
 START = "start"
 RESULT = "result"
+PRODUCT_RESULT = "product_result"
 MODEL = "model"
 COMPONENT = "component"
+CHAMFER = "chamfer"
+MOUNT_HOLES = "mount_holes"
 
 CUT_FROM_COMPONENT = "component"
 CUT_NONE = "none"
@@ -38,22 +41,25 @@ class NoBase(LibraryError):
 # Вид данных на портах. Связь допустима, когда выход отдаёт то, что принимает вход или параметр,
 # поэтому новая нода с выходом MODEL_DATA сразу годится для любого параметра «Модель».
 MODEL_DATA = "model"
+COMPONENT_DATA = "component"
 # Начало цепочки: пустая рабочая копия, а не модель.
 START_DATA = "start"
-CHAIN = (START_DATA, MODEL_DATA)
+CHAIN = (START_DATA, MODEL_DATA, COMPONENT_DATA)
 
 # Данные, которые нода принимает на вход, и данные, которые отдаёт с выхода. None — порта нет.
 NODE_TYPES = {
     START: {"input": None, "output": START_DATA},
-    RESULT: {"input": CHAIN, "output": None},
+    PRODUCT_RESULT: {"input": CHAIN, "output": MODEL_DATA},
+    RESULT: {"input": CHAIN, "output": MODEL_DATA},
     MODEL: {"input": CHAIN, "output": MODEL_DATA},
-    COMPONENT: {"input": CHAIN, "output": MODEL_DATA},
+    COMPONENT: {"input": CHAIN, "output": COMPONENT_DATA},
+    CHAMFER: {"input": (MODEL_DATA, COMPONENT_DATA), "output": MODEL_DATA},
+    MOUNT_HOLES: {"input": (MODEL_DATA, COMPONENT_DATA), "output": MODEL_DATA},
 }
 
 # Параметры, которые можно завести связью, и данные, которые они принимают.
 # Параметр со входом отдаёт с выхода своё значение: модель каталога или то, что пришло на вход.
-PARAM_LINKS = {MODEL: {"model_id": (MODEL_DATA,)}, COMPONENT: {"cut_model_id": (MODEL_DATA,)}}
-PARAM_OUTPUT = MODEL_DATA
+PARAM_LINKS = {MODEL: {"model_id": (MODEL_DATA,)}, MOUNT_HOLES: {"model_id": (MODEL_DATA,)}, COMPONENT: {"component_id": (COMPONENT_DATA,), "base_model_id": (MODEL_DATA,), "cut_model_id": (MODEL_DATA,)}}
 
 
 def _new_graph():
@@ -118,6 +124,8 @@ def _check_cut(params, linked=False):
 def _check_instance(params, linked=False):
     if "component_id" not in params or not _is_reference(params["component_id"]):
         raise LibraryError("Ссылка ноды на компонент записана неверно.")
+    if not _is_reference(params.get("base_model_id")):
+        raise LibraryError("Неверная ссылка на модель основы.")
     _check_cut(params, linked)
 
 
@@ -137,20 +145,7 @@ def _check_param_links(node):
 def _check_result(params):
     texts = all(isinstance(params.get(key, ""), str) for key in ("model_name", "model_description"))
     if not texts or not _is_reference(params.get("saved_model")):
-        raise LibraryError("Параметры «Результата» записаны неверно.")
-    _check_result_product(params)
-
-
-def _check_result_product(params):
-    texts = all(isinstance(params.get(key, ""), str) for key in ("product_name", "product_description"))
-    collections = params.get("product_collections", [])
-    chosen = (
-        isinstance(collections, list)
-        and all(pk is not None and _is_reference(pk) for pk in collections)
-        and len(set(collections)) == len(collections)
-    )
-    if not texts or not chosen or not isinstance(params.get("product", False), bool):
-        raise LibraryError("Свойства изделия в «Результате» записаны неверно.")
+        raise LibraryError("Параметры ноды результата записаны неверно.")
 
 
 def _check_display(node):
@@ -186,7 +181,7 @@ def _check_node(node):
         raise LibraryError("Параметры ноды записаны неверно.")
     if node["type"] == START and not (isinstance(params.get("name"), str) and params["name"].strip()):
         raise LibraryError("Укажите имя старта.")
-    if node["type"] == RESULT:
+    if node["type"] in (RESULT, PRODUCT_RESULT):
         _check_result(params)
     if node["type"] == MODEL:
         _check_model(params)
@@ -196,6 +191,20 @@ def _check_node(node):
     if node["type"] == COMPONENT:
         _check_instance(params, "cut_model_id" in node.get("links", {}))
         _check_placement(params)
+    if node["type"] == CHAMFER and not (_is_number(params.get("size")) and params["size"] > 0):
+        raise LibraryError("Размер фаски должен быть больше нуля.")
+    if node["type"] == MOUNT_HOLES:
+        _check_mount_holes(params, "model_id" in node.get("links", {}))
+
+
+def _check_mount_holes(params, linked):
+    count = params.get("per_side")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise LibraryError("Число отверстий на стороне должно быть целым и не меньше 1.")
+    if "model_id" not in params or not _is_reference(params["model_id"]):
+        raise LibraryError("Ссылка ноды на вырез гнезда записана неверно.")
+    if linked and params["model_id"] is not None:
+        raise LibraryError("Связанный вырез гнезда не ссылается на каталог.")
 
 
 def _check_links(nodes):
@@ -231,15 +240,13 @@ def _check_links(nodes):
                 _check_data(source, accepted)
             elif link["param"] not in PARAM_LINKS.get(source["type"], {}):
                 raise LibraryError("У параметра, от которого ведёт связь, нет выхода.")
-            elif PARAM_OUTPUT not in accepted:
+            elif not set(PARAM_LINKS[source["type"]][link["param"]]).intersection(accepted):
                 raise LibraryError("Выход ноды отдаёт не те данные, что принимает вход.")
     _check_acyclic(by_id)
 
 
 def _check_data(source, accepted):
     given = NODE_TYPES[source["type"]]["output"]
-    if given is None:
-        raise LibraryError("У «Результата» нет выхода.")
     if given not in accepted:
         raise LibraryError("Выход ноды отдаёт не те данные, что принимает вход.")
 
@@ -288,11 +295,13 @@ def resolve_links(graph):
     def origin(node, key):
         link = node.get("links", {}).get(key)
         if link is None:
-            if node["type"] == COMPONENT and node["params"]["cut"] != CUT_MODEL:
+            if key == "cut_model_id" and node["params"]["cut"] != CUT_MODEL:
                 return None, None
-            return None, node["params"][key]
+            return None, node["params"].get(key)
         if isinstance(link, str):
             return link, None
+        if key == "component_id":
+            return origin(by_id[link["node"]], key)
         if "param" not in link:
             return link["node"], None
         return origin(by_id[link["node"]], link["param"])
@@ -356,20 +365,12 @@ def _components(graph):
 
 def catalog_models(graph):
     """Модели каталога, нужные нодам: свои, основы и вырезы компонентов. Удалённых моделей в ответе нет."""
-    ids = {params.get("model_id") for params in _of_type(graph, MODEL)}
+    ids = {params.get("model_id") for params in _of_type(graph, MODEL) + _of_type(graph, MOUNT_HOLES)}
+    ids |= {params.get("base_model_id") for params in _of_type(graph, COMPONENT)}
     ids |= {params.get("cut_model_id") for params in _of_type(graph, COMPONENT)}
     for component in _components(graph):
         ids |= {component.model_id, component.cutter_id}
     return _model_entries(StlModel.objects.filter(pk__in=ids - {None}))
-
-
-def saved_models(graph):
-    """Модели, сохранённые из «Результатов» последними. Удалённых моделей в ответе нет."""
-    ids = {params.get("saved_model") for params in _of_type(graph, RESULT)}
-    return {
-        str(model.pk): {"name": model.name, "page": model.get_absolute_url()}
-        for model in StlModel.objects.filter(pk__in=ids - {None})
-    }
 
 
 def catalog_components(graph):
@@ -407,7 +408,10 @@ def resolve_instance(params):
 def instance_catalog(params):
     """Проверить выбор компонента и выреза в ноде и описать ресурсы, нужные её предварительному виду."""
     _check_instance(params)
-    component, base, cutter = resolve_instance(params)
+    try:
+        component, base, cutter = resolve_instance(params)
+    except NoBase as error:
+        component, base, cutter = error.component, None, None
     models = {model for model in (base, component.cutter, cutter) if model is not None}
     return {"components": _component_entries([component]), "models": _model_entries(models)}
 
@@ -416,6 +420,14 @@ def save_graph(flow_id, graph):
     with transaction.atomic():
         flow = Flow.objects.select_for_update().get(pk=flow_id)
         check_graph(graph)
+        bindings = {(n["id"], n["type"]): n["params"] for n in flow.graph["nodes"]}
+        for node in graph["nodes"]:
+            if node["type"] in (RESULT, PRODUCT_RESULT):
+                previous = bindings.get((node["id"], node["type"]), {})
+                for field in ("saved_model", "saved_product"):
+                    node["params"].pop(field, None)
+                    if previous.get(field):
+                        node["params"][field] = previous[field]
         flow.graph = graph
         flow.save(update_fields=["graph", "updated_at"])
         removed = flow.node_states.exclude(node_id__in=[node["id"] for node in graph["nodes"]])

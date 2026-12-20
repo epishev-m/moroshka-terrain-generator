@@ -1,122 +1,95 @@
 """Сохранение результата флоу в каталог по правилам импорта библиотеки."""
 
-from dataclasses import dataclass
+from hashlib import sha256
 
-from library.models import Collection, Product, StlModel
+from library.models import Product, StlModel
 from library.services import (
-    NAME_MAX_LENGTH,
-    DuplicateSTL,
-    LibraryError,
     ModelSource,
+    create_product,
+    set_product_model,
+    update_product,
+    replace_stl,
+    update_model,
+    LibraryError,
     check_stl,
     clean_name,
-    create_product,
     import_model,
     saving_files,
 )
 
 from . import calculation
 from .models import Flow
-from .services import RESULT
-
-
-class DuplicateResult(LibraryError):
-    def __init__(self, duplicates):
-        super().__init__(
-            "Такой STL уже есть в каталоге. Откройте существующую модель или создайте отдельную."
-        )
-        self.duplicates = duplicates
-
-
-@dataclass
-class Saved:
-    model: StlModel
-    product: Product = None
-
-
-def _existing(check, model_id):
-    model = next((model for model in check.duplicates if model.pk == model_id), None)
-    if model is None:
-        raise LibraryError("Выбранная модель не совпадает с результатом. Повторите сохранение.")
-    return ModelSource(model_id=model.pk)
-
-
-def _product_name(params):
-    name = " ".join(params.get("product_name", "").split())
-    if not name:
-        raise LibraryError("Укажите название изделия.")
-    if len(name) > NAME_MAX_LENGTH:
-        raise LibraryError(f"Название изделия длиннее {NAME_MAX_LENGTH} символов.")
-    return name
-
-
-def _living_collections(params):
-    chosen = params.get("product_collections", [])
-    living = set(Collection.objects.filter(pk__in=chosen).values_list("pk", flat=True))
-    return [pk for pk in chosen if pk in living]
+from .services import MODEL, PRODUCT_RESULT, RESULT, resolve_links
 
 
 @saving_files()
-def save_result(flow_id, node_id, *, preview_png, allow_duplicate=False, existing_model=None):
-    """Создать модель каталога из актуального результата ноды «Результат».
-
-    Название и описание берутся из сохранённого графа. Модель не ссылается на флоу:
-    идентификатор последней сохранённой модели записывается в параметры ноды.
-    С флажком «Создать изделие» изделие создаётся вместе с моделью. Коллекции необязательны:
-    удалённые из каталога выбрасываются из параметров ноды и сохранению не мешают.
-    existing_model — исход «только изделие»: ссылка на найденный дубликат вместо новой модели.
-    """
+def save_result(flow_id, node_id, *, preview_png, expected_url=None):
     flow = Flow.objects.select_for_update().get(pk=flow_id)
-    node = next((n for n in flow.graph["nodes"] if n["id"] == node_id and n["type"] == RESULT), None)
+    node = next((n for n in flow.graph["nodes"] if n["id"] == node_id and n["type"] in (RESULT, PRODUCT_RESULT)), None)
     if node is None:
-        raise LibraryError("Нода «Результат» не найдена. Обновите страницу.")
+        raise LibraryError("Нода результата не найдена. Обновите страницу.")
     params = node["params"]
-    with_product = params.get("product", False)
-    if existing_model is not None and not with_product:
-        raise LibraryError("Чтобы сослаться на существующую модель, включите «Создать изделие».")
-    name = clean_name(params.get("model_name")) if existing_model is None else ""
-    product_name = _product_name(params) if with_product else ""
+    name = clean_name(params.get("model_name"))
     state = calculation.node_states(flow)[node_id]
     if state["state"] != calculation.ACTUAL:
         raise LibraryError("Сохранить можно только актуальный результат. Запустите расчёт.")
     if state["empty"]:
         raise LibraryError("В результате нет геометрии. Сохранять нечего.")
-    check = check_stl(calculation.result_bytes(flow_id, node_id))
-    description = params.get("model_description", "")
-    product = None
-    try:
-        if with_product:
-            params["product_collections"] = _living_collections(params)
-            source = (
-                _existing(check, existing_model)
-                if existing_model is not None
-                else ModelSource(
-                    check=check,
-                    stl_name=f"{name}.stl",
-                    preview_png=preview_png,
-                    allow_duplicate=allow_duplicate,
-                    name=name,
-                    description=description,
-                )
-            )
-            product = create_product(
-                name=product_name,
-                source=source,
-                description=params.get("product_description", ""),
-                collection_ids=params["product_collections"],
-            )
-            model = product.model
+    if expected_url and state["url"] != expected_url:
+        raise LibraryError("Результат изменился. Дождитесь актуального превью.")
+    properties = {"name": name, "description": params.get("model_description", "").strip()}
+    if node["type"] == RESULT:
+        content = calculation.result_bytes(flow_id, node_id)
+        resource = _save_model(params, properties, content, preview_png)
+        bindings = {"saved_model": resource.pk}
+    else:
+        model_id = _catalog_input(flow, node)
+        if model_id is None:
+            raise LibraryError("Сохраните модель для изделия.")
+        source = ModelSource(model_id=model_id)
+        product = Product.objects.filter(pk=params.get("saved_product")).first()
+        if product is None:
+            product = create_product(source=source, **properties)
         else:
-            model = import_model(
-                check,
-                stl_name=f"{name}.stl",
-                preview_png=preview_png,
-                name=name,
-                description=description,
-                allow_duplicate=allow_duplicate,
-            )
-    except DuplicateSTL:
-        raise DuplicateResult(check.duplicates) from None
-    params["saved_model"] = model.pk
-    flow.save(update_fields=["graph", "updated_at"])
-    return Saved(model, product)
+            if product.model_id != model_id:
+                product = set_product_model(product.pk, source)
+            if (product.name, product.description) != (name, properties["description"]):
+                product = update_product(product.pk, collection_ids=product.collections.values_list("pk", flat=True), **properties)
+        resource = product
+        bindings = {"saved_product": product.pk}
+    legacy_model = node["type"] == PRODUCT_RESULT and params.pop("saved_model", None)
+    if legacy_model or any(params.get(key) != value for key, value in bindings.items()):
+        params.update(bindings)
+        flow.save(update_fields=["graph", "updated_at"])
+    return resource
+
+
+def _catalog_input(flow, node):
+    nodes = {item["id"]: item for item in resolve_links(flow.graph)["nodes"]}
+    incoming = nodes[node["input"]]
+    params = incoming["params"]
+    if incoming["type"] == MODEL and not any((*params["position"], *params["rotation"])):
+        base_id = incoming["input"]
+        if (base_id is None or calculation.result_bytes(flow.pk, base_id) is None) and not incoming.get("links"):
+            return params["model_id"]
+
+    content = calculation.result_bytes(flow.pk, node["id"])
+    matches = StlModel.objects.filter(stl_sha256=sha256(content).hexdigest()).order_by("pk")
+    preferred_id = params.get("saved_model") if incoming["type"] == RESULT else None
+    if preferred_id and matches.filter(pk=preferred_id).exists():
+        return preferred_id
+    return matches.values_list("pk", flat=True).first()
+
+
+def _save_model(params, properties, content, preview_png):
+    name = properties["name"]
+    model = StlModel.objects.filter(pk=params.get("saved_model")).first()
+    if model and model.stl_sha256 == sha256(content).hexdigest():
+        if (model.name, model.description) != (name, properties["description"]):
+            model = update_model(model.pk, **properties)
+        return model
+    check = check_stl(content)
+    files = {"stl_name": f"{name}.stl", "preview_png": preview_png}
+    if model:
+        return replace_stl(model.pk, check, **files, properties=properties)
+    return import_model(check, **files, **properties, allow_duplicate=True)

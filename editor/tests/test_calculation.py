@@ -61,6 +61,20 @@ class CalculationCase(MediaCase):
 
 
 class CalculateTests(CalculationCase):
+    def test_result_output_feeds_chain_and_model_parameter(self):
+        source = self.import_model(box_stl((10, 10, 4)), name="Плита")
+        self.save(
+            start(),
+            model_node("a", "s", source),
+            node("r", "result", "a", model_name="Плита"),
+            node("next", "result", "r", model_name="Копия"),
+            services_linked(model_node("linked", "s", None), model_id="r"),
+        )
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        self.assertEqual(calculation.result_bytes(self.flow.pk, "next"), calculation.result_bytes(self.flow.pk, "r"))
+        np.testing.assert_allclose(self.result_mesh("linked").bounds, self.result_mesh("r").bounds)
+
     def test_nodes_show_preview_before_first_run(self):
         self.chain()
         self.assertEqual(set(self.kinds().values()), {"preview"})
@@ -243,7 +257,7 @@ class CalculateTests(CalculationCase):
             self.assertTrue(calculation.start(self.flow.pk))
             self.assertFalse(calculation.start(self.flow.pk))
             other = services.create_flow("Стена")
-            self.assertTrue(calculation.start(other.pk))
+            self.assertIsNotNone(calculation.start(other.pk))
         for job in jobs:
             job()
         self.assertEqual(set(self.kinds().values()), {"actual"})
@@ -295,17 +309,30 @@ class ComponentCalculationTests(ComponentCase):
 
     def test_base_is_united_without_subtraction_when_there_is_no_cutout(self):
         plain = Component.objects.create(name="Стойка", model=self.part)
-        for params in ({"cut": "none"}, {"component_id": plain.pk}):
+        for params in ({"component_id": plain.pk, "cut": "none"}, {"component_id": plain.pk}):
             with self.subTest(params):
                 self.save_chain(**params)
                 self.run_all()
                 self.assertAlmostEqual(self.result_mesh("r").volume, 4000 + 40, places=2)
 
-    def test_other_model_is_subtracted_instead_of_component_cutout(self):
+    def test_catalog_cutout_takes_precedence_over_fallback(self):
         slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
         self.save_chain(cut="model", cut_model_id=slot.pk)
         self.run_all()
-        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 160 + 80, places=2)
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 360 + 80, places=2)
+
+    def test_missing_component_base_uses_node_parameter_with_catalog_cutout(self):
+        library.remove_component_model(self.hatch.pk)
+        self.save_chain(base_model_id=self.part.pk)
+        self.run_all()
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 360 + 80, places=2)
+
+    def test_manual_component_uses_only_shared_placement(self):
+        self.save_chain(component_id=None, base_model_id=self.part.pk,
+                        cut="model", cut_model_id=self.cutout.pk,
+                        base_position=[30, 0, 0], cut_rotation=[90, 0, 0])
+        self.run_all()
+        self.assertAlmostEqual(self.result_mesh("r").volume, 4000 - 360 + 80, places=2)
 
     def test_placement_moves_base_and_cutout_together(self):
         self.save_chain(position=[30, 0, 0])
@@ -320,15 +347,18 @@ class ComponentCalculationTests(ComponentCase):
         self.assertAlmostEqual(mesh.volume, 4000 - 6 * 20 * 6 + 2 * 20 * 2, places=2)
 
     def test_cutout_equal_to_base_is_an_error_in_the_node(self):
+        library.remove_component_cutter(self.hatch.pk)
         self.assertIn("совпадает с основой", self.error(cut="model", cut_model_id=self.part.pk))
         copy = self.import_model(box_stl((2, 2, 20)), name="Копия стойки", allow_duplicate=True)
         self.assertIn("совпадает с основой", self.error(cut="model", cut_model_id=copy.pk))
 
     def test_failed_operation_on_open_mesh_is_an_error_not_an_empty_result(self):
+        library.remove_component_cutter(self.hatch.pk)
         opened = self.import_model(problem_stl("open_surface"), name="Открытая")
         self.assertIn("модель выреза не замкнута", self.error(cut="model", cut_model_id=opened.pk))
 
     def test_unresolved_instance_is_an_error_in_the_node(self):
+        library.remove_component_cutter(self.hatch.pk)
         blank = Component.objects.create(name="Заготовка", cutter=self.cutout)
         gone = self.import_model(box_stl((3, 3, 3)), name="Удаляемая")
         self.assertEqual(self.error(component_id=None), "Выберите компонент из каталога.")
@@ -339,6 +369,7 @@ class ComponentCalculationTests(ComponentCase):
         self.assertEqual(self.states()["c"]["error"], "Модель выреза удалена из каталога. Выберите заново.")
 
     def test_cut_mode_or_placement_change_makes_node_and_dependents_stale(self):
+        library.remove_component_cutter(self.hatch.pk)
         slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
         changes = (
             {"cut": "none"},
@@ -377,6 +408,114 @@ class ComponentCalculationTests(ComponentCase):
         self.assertEqual([stored(model) for model in models], before)
 
 
+class ChamferCalculationTests(CalculationCase):
+    def setUp(self):
+        super().setUp()
+        self.plate = self.import_model(box_stl((20, 20, 5)), name="Плита")
+
+    def save_chain(self, size=1):
+        self.save(start(), model_node("a", "s", self.plate), node("f", "chamfer", "a", size=size), node("r", "result", "f"))
+
+    def test_chamfer_is_cut_from_working_copy(self):
+        self.save_chain()
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        mesh = self.result_mesh("r")
+        self.assertTrue(mesh.is_watertight)
+        self.assertAlmostEqual(mesh.volume, 20 * 20 * 5 - (400 - (324 + 4 * 361 + 400) / 6), places=3)
+
+    def test_size_change_makes_chamfer_and_dependents_stale(self):
+        self.save_chain()
+        self.run_all()
+        self.save_chain(size=0.5)
+        self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "f": "stale", "r": "stale"})
+
+    def test_chamfer_that_does_not_fit_is_an_error_in_the_node(self):
+        self.save_chain(size=11)
+        self.run_all()
+        states = self.states()
+        self.assertEqual((states["f"]["state"], states["r"]["state"]), ("error", "blocked"))
+        self.assertIn("Уменьшите размер", states["f"]["error"])
+
+    def test_catalog_stl_stays_byte_for_byte(self):
+        self.save_chain()
+        before = stored(self.plate)
+        self.run_all()
+        self.plate.refresh_from_db()
+        self.assertEqual(stored(self.plate), before)
+
+
+class MountHolesCalculationTests(CalculationCase):
+    def setUp(self):
+        super().setUp()
+        self.tile = self.import_model(box_stl((101.6, 101.6, 10)), name="Плитка")
+        # Брусок 4 × 6 × 3 в координатах выреза: устье при X = 0, ось гнезда при Y = 0.
+        self.cutter = self.import_model(box_stl((4, 6, 3), offset=(2, 0, 3.5)), name="Гнездо")
+
+    def save_chain(self, per_side=4, cutter=None, tile=None):
+        cutter = cutter or self.cutter
+        self.save(
+            start(),
+            model_node("a", "s", tile or self.tile),
+            node("h", "mount_holes", "a", per_side=per_side, model_id=cutter and cutter.pk),
+            node("r", "result", "h"),
+        )
+
+    def test_sockets_are_cut_from_working_copy(self):
+        self.save_chain()
+        self.run_all()
+        self.assertEqual(set(self.kinds().values()), {"actual"})
+        mesh = self.result_mesh("r")
+        self.assertTrue(mesh.is_watertight)
+        self.assertAlmostEqual(mesh.volume, self.result_mesh("a").volume - 16 * 4 * 6 * 3, places=3)
+
+    def test_catalog_stl_stays_byte_for_byte(self):
+        before = stored(self.tile), stored(self.cutter)
+        self.save_chain()
+        self.run_all()
+        self.tile.refresh_from_db()
+        self.cutter.refresh_from_db()
+        self.assertEqual((stored(self.tile), stored(self.cutter)), before)
+
+    def test_count_or_cutter_change_makes_node_and_dependents_stale(self):
+        other = self.import_model(box_stl((3, 6, 3), offset=(1.5, 0, 3.5)), name="Мелкое гнездо")
+        for change in ({"per_side": 2}, {"cutter": other}):
+            with self.subTest(change=list(change)):
+                self.save_chain()
+                self.run_all()
+                self.save_chain(**change)
+                self.assertEqual(self.kinds(), {"s": "actual", "a": "actual", "h": "stale", "r": "stale"})
+
+    def test_overlapping_sockets_are_an_error_in_the_node(self):
+        self.save_chain(per_side=17)
+        self.run_all()
+        states = self.states()
+        self.assertEqual((states["h"]["state"], states["r"]["state"]), ("error", "blocked"))
+        self.assertIn("Вырезы пересекаются на стороне −X", states["h"]["error"])
+
+    def test_each_missing_input_has_its_own_message(self):
+        gone = self.import_model(box_stl((4, 6, 2), offset=(2, 0, 3)), name="Удаляемое гнездо")
+        self.save(
+            start(),
+            node("e", "result", "s"),
+            node("empty", "mount_holes", "e", per_side=2, model_id=self.cutter.pk),
+            model_node("a", "s", self.tile),
+            node("unset", "mount_holes", "a", per_side=2, model_id=None),
+            node("lost", "mount_holes", "a", per_side=2, model_id=gone.pk),
+            services_linked(node("void", "mount_holes", "a", per_side=2, model_id=None), model_id="e"),
+        )
+        library.delete_model(gone.pk)
+        self.run_all()
+        states = self.states()
+        errors = {key: states[key]["error"] for key in ("empty", "unset", "lost", "void")}
+        self.assertEqual({states[key]["state"] for key in errors}, {"error"})
+        self.assertIn("Нет геометрии для гнёзд", errors["empty"])
+        self.assertEqual(errors["unset"], "Выберите вырез гнезда из каталога.")
+        self.assertEqual(errors["lost"], calculation.MODEL_LOST)
+        self.assertEqual(errors["void"], calculation.LINKED_EMPTY)
+        self.assertEqual(len(set(errors.values())), 4)
+
+
 class ParameterLinkCalculationTests(ComponentCase):
     def test_model_parameter_takes_working_copy_of_linked_node(self):
         self.save(
@@ -392,6 +531,7 @@ class ParameterLinkCalculationTests(ComponentCase):
         np.testing.assert_allclose(self.result_mesh("r").bounds, [(-1, -1, 90), (5, 1, 110)], atol=1e-4)
 
     def test_cutout_parameter_takes_working_copy_of_linked_node(self):
+        library.remove_component_cutter(self.hatch.pk)
         slot = self.import_model(box_stl((4, 4, 30)), name="Паз")
         self.save(
             start(),
@@ -485,19 +625,25 @@ class CalculationPageTests(CalculationCase):
         NodeState.objects.filter(flow=self.flow, node_id="b").update(state=NodeState.RUNNING)
         self.assertContains(self.client.get(url), f'hx-get="{url}" hx-trigger="load delay:1s"')
 
-    def test_run_starts_calculation_of_all_starts(self):
+    def test_fast_repeat_run_shows_progress_before_final_states(self):
         self.chain()
+        self.run_all()
         with mock.patch.object(calculation, "_spawn", lambda job: job()):
             response = self.client.post(reverse("editor:flow_run", args=[self.flow.pk]))
-        self.assertEqual(self.polled(response)["r"]["state"], "actual")
-        self.assertNotContains(response, "load delay")
+        self.assertEqual({value["state"] for value in self.polled(response).values()}, {"running"})
+        self.assertContains(response, "load delay")
+        final = self.client.get(reverse("editor:flow_states", args=[self.flow.pk]))
+        self.assertEqual(self.polled(final)["r"]["state"], "actual")
+        self.assertNotContains(final, "load delay")
 
     def test_poll_repeats_until_started_calculation_ends(self):
         self.chain()
+        self.run_all()
         jobs = []
         with mock.patch.object(calculation, "_spawn", jobs.append):
             response = self.client.post(reverse("editor:flow_run", args=[self.flow.pk]))
         self.assertContains(response, "load delay")
+        self.assertEqual({value["state"] for value in self.polled(response).values()}, {"running"})
         jobs[0]()
         response = self.client.get(reverse("editor:flow_states", args=[self.flow.pk]))
         self.assertNotContains(response, "load delay")

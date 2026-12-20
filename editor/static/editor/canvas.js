@@ -28,9 +28,22 @@ const PLACEMENT_BLOCKS = [
 
 // Вид данных на портах, как в editor/services.py: связь подбирается по данным, а не по типу ноды.
 const MODEL_DATA = "model";
+const COMPONENT_DATA = "component";
 // Начало цепочки: пустая рабочая копия, а не модель.
 const START_DATA = "start";
-const CHAIN = [START_DATA, MODEL_DATA];
+const CHAIN = [START_DATA, MODEL_DATA, COMPONENT_DATA];
+
+const resultNode = {
+  input: CHAIN,
+  output: MODEL_DATA,
+  params: () => ({}),
+  folds: true,
+  body: (node) => thumb(node) + resultBody(node),
+  copied: (params) => {
+    delete params.saved_model;
+    delete params.saved_product;
+  },
+};
 
 const TYPES = {
   start: {
@@ -42,15 +55,8 @@ const TYPES = {
     actions: (node) => [["Переименовать", () => renameStart(node)]],
     copied: (params) => (params.name += " 2"),
   },
-  result: {
-    title: "Результат",
-    input: CHAIN,
-    output: null,
-    params: () => ({}),
-    folds: true,
-    body: (node) => thumb(node) + reportNote(node) + resultBody(node),
-    copied: (params) => delete params.saved_model,
-  },
+  result: { ...resultNode, title: "Создать модель" },
+  product_result: { ...resultNode, title: "Создать изделие" },
   model: {
     title: "Модель",
     input: CHAIN,
@@ -66,9 +72,9 @@ const TYPES = {
   component: {
     title: "Компонент",
     input: CHAIN,
-    output: MODEL_DATA,
+    output: COMPONENT_DATA,
     params: () => ({ component_id: null, cut: "component", cut_model_id: null, position: [0, 0, 0], rotation: [0, 0, 0] }),
-    links: { cut_model_id: [MODEL_DATA] },
+    links: { component_id: [COMPONENT_DATA], base_model_id: [MODEL_DATA], cut_model_id: [MODEL_DATA] },
     folds: true,
     parts: (node) => componentParts(node),
     ghost: (node) => componentGhost(node),
@@ -76,16 +82,43 @@ const TYPES = {
     blocks: PLACEMENT_BLOCKS,
     created: (node) => element(node).querySelector("[data-component-open]")?.click(),
   },
+  chamfer: {
+    title: "Фаска снизу",
+    input: [MODEL_DATA, COMPONENT_DATA],
+    output: MODEL_DATA,
+    params: () => ({ size: 0.5 }),
+    folds: true,
+    // Своей геометрии в превью нет, но пустой список включает параметры в подпись шага.
+    parts: () => [],
+    modify: (node, parts) =>
+      parts.map((part) => ({ ...part, chamfers: [...(part.chamfers ?? []), { id: node.id, size: node.params.size, matrix: ORIGIN }] })),
+    body: (node) =>
+      thumb(node) +
+      `<label class="field"><span>Размер, мм</span><input type="text" inputmode="decimal" data-set="size" data-positive value="${node.params.size}"></label>`,
+  },
+  mount_holes: {
+    title: "Крепёжные отверстия",
+    input: [MODEL_DATA, COMPONENT_DATA],
+    output: MODEL_DATA,
+    params: () => ({ per_side: 2, model_id: null }),
+    links: { model_id: [MODEL_DATA] },
+    linkTitles: { model_id: "Вырез" },
+    folds: true,
+    parts: () => [],
+    ghost: (node) => socketGhost(node),
+    body: (node) =>
+      thumb(node) +
+      `<label class="field"><span>Кол-во</span><input type="text" inputmode="numeric" data-set="per_side" data-positive data-integer value="${node.params.per_side}"></label>` +
+      modelField(node, "Вырез"),
+    created: (node) => element(node).querySelector("[data-pick-open]")?.click(),
+  },
 };
 
-const CUT_MODES = { component: "Из компонента", none: "Без выреза", model: "Другая модель" };
 
 const graph = JSON.parse(document.getElementById("flow-graph").textContent);
 graph.nodes ??= [];
 graph.view ??= null;
 const catalog = JSON.parse(document.getElementById("flow-catalog").textContent);
-const savedModels = JSON.parse(document.getElementById("flow-saved").textContent);
-const collections = JSON.parse(document.getElementById("flow-collections").textContent);
 
 let view = graph.view ?? { x: 0, y: 0, scale: 1 };
 let drag = null;
@@ -177,7 +210,8 @@ function chainParts(node, last = true) {
   const prior = source ? chainParts(source, false) : [];
   const own = TYPES[node.type].parts?.(node) ?? [];
   const ghost = last && prior.length ? (TYPES[node.type].ghost?.(node) ?? []) : [];
-  return [...prior, ...own, ...ghost];
+  const parts = [...prior, ...own];
+  return [...(TYPES[node.type].modify?.(node, parts) ?? parts), ...ghost];
 }
 
 // Состояния расчёта приходят с сервера и в граф не входят.
@@ -205,6 +239,7 @@ function readStates() {
   // Ответ на несохранённый граф описывает прежние параметры: снимок остаётся прежним.
   if (!dirty && !sending) calculated = Object.fromEntries(graph.nodes.map((node) => [node.id, signature(node)]));
   showStates();
+  syncCatalog();
 }
 
 function status(node) {
@@ -219,11 +254,19 @@ function resultParts(node) {
   return state.url ? [{ url: state.url, matrix: ORIGIN }] : [];
 }
 
+function thumbnailParts(node) {
+  return node.type === "component" ? componentParts(node) : resultParts(node);
+}
+
+function thumbnailKind(node) {
+  if (node.type === "component") return "base";
+  return status(node).state === "actual" ? "actual" : "preview";
+}
+
 function thumb(node) {
-  if (!resultParts(node).length) return "";
-  const exact = status(node).state === "actual";
-  const title = exact ? "Рассчитанная геометрия" : "Предварительный вид";
-  return `<div class="art" data-kind="${exact ? "actual" : "preview"}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas><button type="button" data-act="view" title="Открыть просмотр" aria-label="Открыть просмотр">⛶</button></div>`;
+  const kind = thumbnailKind(node);
+  const title = kind === "base" ? "Модель основы" : kind === "actual" ? "Рассчитанная геометрия" : "Предварительный вид";
+  return `<div class="art" data-kind="${kind}"><canvas width="496" height="250" role="img" aria-label="${title}"></canvas><button type="button" data-act="view" title="Открыть просмотр" aria-label="Открыть просмотр">⛶</button></div>`;
 }
 
 function stepSide(node, last) {
@@ -236,7 +279,7 @@ function stepSide(node, last) {
 function viewStep({ id }) {
   openStep(() => {
     const node = find(id);
-    return node && { title: label(node), before: stepSide(find(node.input), false), after: stepSide(node, true) };
+    return node && { title: label(node), parts: thumbnailParts(node), kind: thumbnailKind(node) };
   });
 }
 
@@ -246,23 +289,33 @@ function drawThumbs(scope = nodesLayer) {
     const width = Math.round(canvas.clientWidth * 2);
     const height = Math.round(canvas.clientHeight * 2);
     if (width && height && (canvas.width !== width || canvas.height !== height)) Object.assign(canvas, { width, height });
-    draw(canvas, resultParts(owner(canvas)));
+    draw(canvas, thumbnailParts(owner(canvas)));
   }
 }
 
-function reportNote(node) {
-  const state = status(node);
-  if (state.state !== "actual" || !state.size_mm) return "";
-  const size = state.size_mm.map((value) => +value.toFixed(2)).join(" × ");
-  return `<p class="muted report">${size} мм</p>${state.warnings.map((text) => `<p class="report warn">${esc(text)}</p>`).join("")}`;
+function displayedStatus(node) {
+  const current = status(node);
+  if (current.state === "running") return current;
+  if (["result", "product_result"].includes(node.type) && !node.params.model_name?.trim()) {
+    return { state: "error", error: node.type === "product_result" ? "Укажите название изделия." : "Укажите название модели." };
+  }
+  const error = publicationError(node);
+  if (error) return { state: "error", error };
+  if (node.type === "product_result" && current.state === "actual") {
+    const input = find(node.input);
+    if (input?.type === "result" && publicationError(input)) {
+      return { state: "error", error: "Не удалось сохранить модель." };
+    }
+  }
+  return current;
 }
 
 function headClass(node) {
-  return TYPES[node.type].folds ? `head state-${status(node).state}` : "head";
+  return TYPES[node.type].folds ? `head state-${displayedStatus(node).state}` : "head";
 }
 
 function footer(node) {
-  const state = status(node);
+  const state = displayedStatus(node);
   const text =
     state.state === "error"
       ? state.error
@@ -287,17 +340,8 @@ function showStates() {
     old.outerHTML = footer(node);
     const pad = el.querySelector(".pad");
     const art = pad.querySelector(".art");
-    const fresh = thumb(node);
-    if ((art?.dataset.kind ?? "") !== (fresh.match(/data-kind="(\w+)"/)?.[1] ?? "")) {
-      if (art) art.outerHTML = fresh;
-      else pad.insertAdjacentHTML("afterbegin", fresh);
-    }
-    for (const note of pad.querySelectorAll(".report")) note.remove();
-    if (node.type !== "result") continue;
-    const shownArt = pad.querySelector(".art");
-    if (shownArt) shownArt.insertAdjacentHTML("afterend", reportNote(node));
-    else pad.insertAdjacentHTML("afterbegin", reportNote(node));
-    showPublish(node);
+    if (art && art.dataset.kind !== thumbnailKind(node)) art.outerHTML = thumb(node);
+
   }
   lines();
   drawThumbs();
@@ -336,92 +380,42 @@ async function runStart(node) {
   });
 }
 
-const duplicates = new Map();
+const published = new Map();
 const publishing = new Set();
+const publicationErrors = new Map();
 
-function hasGeometry(node) {
+function publicationError(node) {
+  const failure = publicationErrors.get(node.id);
+  return failure && failure.key === publishKey(node) ? failure.message : null;
+}
+
+function publishKey(node) {
   const state = status(node);
-  return state.state === "actual" && !state.empty;
+  const name = node.params.model_name;
+  const input = node.type === "product_result" ? find(node.input) : null;
+  const modelSource = input?.type === "result" && input.params.model_name?.trim() ? input.id : null;
+  return state.state === "actual" && !state.empty && name?.trim()
+    ? JSON.stringify([state.url, name, node.params.model_description ?? "", modelSource])
+    : null;
 }
 
-function canPublish(node) {
-  return hasGeometry(node) && Boolean(node.params.model_name?.trim()) && productReady(node) && !publishing.has(node.id);
-}
-
-function productReady(node) {
-  return !node.params.product || Boolean(node.params.product_name?.trim());
-}
-
-// Исходу «только изделие» название модели не нужно: модель уже есть в каталоге.
-function canPublishProduct(node) {
-  return hasGeometry(node) && node.params.product && productReady(node) && !publishing.has(node.id);
-}
-
-function chosenCollections(node) {
-  const chosen = node.params.product_collections ?? [];
-  return collections.filter((collection) => chosen.includes(collection.id)).map((collection) => collection.id);
-}
-
-// Найденные дубликаты относятся к одному файлу результата: после пересчёта выбор снимается.
-function foundDuplicates(node) {
-  const found = duplicates.get(node.id);
-  return found && found.url === status(node).url ? found.models : null;
-}
-
-function showPublish(node) {
-  if (duplicates.has(node.id) && !foundDuplicates(node)) {
-    duplicates.delete(node.id);
-    for (const part of element(node)?.querySelectorAll(".duplicate") ?? []) part.remove();
+function syncCatalog() {
+  if (dirty || sending) return;
+  for (const node of graph.nodes) {
+    if (!["result", "product_result"].includes(node.type)) continue;
+    const input = node.type === "product_result" ? find(node.input) : null;
+    const inputKey = input?.type === "result" ? publishKey(input) : null;
+    if (inputKey && published.get(input.id) !== inputKey) continue;
+    const key = publishKey(node);
+    if (key && key !== published.get(node.id) && !publishing.has(node.id)) publish(node, key);
   }
-  for (const button of element(node)?.querySelectorAll("[data-act^=publish]") ?? []) {
-    button.disabled = !(button.dataset.existing ? canPublishProduct(node) : canPublish(node));
-  }
-}
-
-function productFields(node, text) {
-  const { product, product_name, product_description } = node.params;
-  const flag = `<label class="check"><input type="checkbox" data-flag="product"${product ? " checked" : ""}> Создать изделие</label>`;
-  if (!product) return flag;
-  const chosen = chosenCollections(node);
-  const boxes = collections
-    .map(
-      (collection) =>
-        `<label class="check"><input type="checkbox" data-collection="${collection.id}"${chosen.includes(collection.id) ? " checked" : ""}> ${esc(collection.name)}</label>`,
-    )
-    .join("");
-  const list = collections.length
-    ? `<div class="collections"><span class="muted">Коллекции</span>${boxes}</div>`
-    : `<p class="muted">Коллекций в каталоге нет.</p>`;
-  return `${flag}${text("product_name", "Изделие", product_name, 200)}${text("product_description", "Описание", product_description)}${list}`;
 }
 
 function resultBody(node) {
-  const { model_name, model_description, saved_model } = node.params;
+  const { model_name, model_description } = node.params;
   const text = (key, title, value, limit) =>
     `<label class="field"><span>${title}</span><input type="text" data-text="${key}" value="${esc(value)}"${limit ? ` maxlength="${limit}"` : ""}></label>`;
-  const model = savedModels[saved_model];
-  const link = model
-    ? `<p class="muted">Сохранено в каталог: <a href="${esc(model.page)}" target="_blank">${esc(model.name)}</a></p>`
-    : "";
-  const off = canPublish(node) ? "" : " disabled";
-  const found = foundDuplicates(node);
-  const choice = found
-    ? `<p class="duplicate">Такой STL уже есть в каталоге: ${found
-        .map((other) => `<a href="${esc(other.page)}" target="_blank">${esc(other.name)}</a>`)
-        .join(", ")}. Откройте существующую модель${node.params.product ? ", создайте отдельную или создайте только изделие" : " или создайте отдельную"}.</p>
-<button type="button" class="publish duplicate" data-act="publish-separate"${off}>Создать отдельную модель</button>${
-        node.params.product
-          ? found
-              .map(
-                (other) =>
-                  `<button type="button" class="publish duplicate" data-act="publish-product" data-existing="${other.id}"${canPublishProduct(node) ? "" : " disabled"}>Только изделие${found.length > 1 ? ` для «${esc(other.name)}»` : ""}</button>`,
-              )
-              .join("")
-          : ""
-      }`
-    : "";
-  return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}${productFields(node, text)}${link}
-<button type="button" class="primary publish" data-act="publish"${off}>Сохранить в каталог</button>${choice}`;
+  return `${text("model_name", "Название", model_name, 200)}${text("model_description", "Описание", model_description)}`;
 }
 
 // Ссылка на сохранённую модель не шаг истории: отмена и повтор её не снимают.
@@ -432,53 +426,49 @@ function keepSaved(nodeId, modelId) {
   settled = JSON.stringify(graph.nodes);
 }
 
-// Сервер сохраняет результат по записанному графу, поэтому запись ждёт автосохранения.
-async function publish(nodeId, separate, existing) {
-  if (publishing.has(nodeId)) return;
-  publishing.add(nodeId);
-  showPublish(find(nodeId));
-  let response;
-  let answer;
+async function publish(node, key) {
+  publishing.add(node.id);
   try {
-    if (!(await saved("Граф не сохранён, сохранение в каталог невозможно"))) return;
-    const node = find(nodeId);
-    if (!node || !hasGeometry(node)) return toast("Сохранить можно только актуальный результат");
     const data = new FormData();
-    data.set("preview", await snapshot(resultParts(node)), "preview.png");
-    if (separate) data.set("allow_duplicate", "1");
-    if (existing) data.set("existing_model", existing);
-    response = await fetch(board.dataset.resultUrl.replace("NODE", nodeId), {
+    data.set("result_url", status(node).url);
+    if (node.type === "result") {
+      data.set("preview", await snapshot(resultParts(node)), "preview.png");
+    }
+    if (dirty || sending || find(node.id) !== node || publishKey(node) !== key) return;
+    const response = await fetch(board.dataset.resultUrl.replace("NODE", node.id), {
       method: "POST",
       headers: { "X-CSRFToken": board.dataset.csrf },
       body: data,
     });
-    answer = await response.json().catch(() => null);
-  } catch {
-    return toast("Не удалось сохранить результат в каталог");
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+    const current = find(node.id);
+    if (!current) return;
+    published.set(node.id, key);
+    publicationErrors.delete(node.id);
+    if (node.type === "result") {
+      current.params.saved_model = answer.model.id;
+      keepSaved(current.id, answer.model.id);
+    }
+    showStates();
+  } catch (error) {
+    const current = find(node.id);
+    if (current && publishKey(current) === key) {
+      publicationErrors.set(node.id, { key, message: error.message || "Не удалось сохранить результат в каталог" });
+      showStates();
+    }
+    setTimeout(syncCatalog, RETRY_DELAY);
+    return;
   } finally {
-    publishing.delete(nodeId);
-    if (find(nodeId)) showPublish(find(nodeId));
+    publishing.delete(node.id);
   }
-  const node = find(nodeId);
-  if (!node) return;
-  if (response.status === 409 && answer?.duplicates) {
-    duplicates.set(nodeId, { url: status(node).url, models: answer.duplicates });
-    return paint();
-  }
-  if (!response.ok || !answer?.model) return toast(answer?.error ?? "Не удалось сохранить результат в каталог");
-  duplicates.delete(nodeId);
-  savedModels[answer.model.id] = answer.model;
-  node.params.saved_model = answer.model.id;
-  keepSaved(nodeId, answer.model.id);
-  paint();
-  save();
-  toast(!answer.product ? "Модель сохранена в каталог" : existing ? "Изделие сохранено в каталог" : "Модель и изделие сохранены в каталог");
+  syncCatalog();
 }
 
 function vector(node, key) {
   const inputs = ["X", "Y", "Z"].map(
     (axis, i) =>
-      `<label><i>${axis}</i><input type="text" inputmode="decimal" data-set="${key}.${i}" value="${node.params[key][i]}"></label>`,
+      `<label><i>${axis}</i><input type="text" inputmode="decimal" data-set="${key}.${i}" value="${(node.params[key]?.[i] ?? 0)}"></label>`,
   );
   return `<div class="xyz">${inputs.join("")}</div>`;
 }
@@ -499,8 +489,9 @@ function linkedSource(node, key) {
 function origin(node, key) {
   const link = node.links?.[key];
   const source = link && find(link.node);
+  if (source && key === "component_id") return origin(source, "component_id");
   if (source) return link.param ? origin(source, link.param) : { node: source };
-  if (node.type === "component" && node.params.cut !== "model") return { model: null };
+  if (key === "cut_model_id" && node.params.cut !== "model") return { model: null };
   return { model: node.params[key] };
 }
 
@@ -508,12 +499,18 @@ function linkedParts(node, key, extra = {}) {
   const found = origin(node, key);
   const model = catalog.models[found.model];
   const parts = found.node ? stepSide(found.node, false).parts : model ? [{ url: model.url, matrix: ORIGIN }] : [];
-  return parts.map((part) => ({ ...part, ...extra, matrix: placement(node.params.position, node.params.rotation).multiply(part.matrix) }));
+  const move = placement(node.params.position, node.params.rotation);
+  const moved = (matrix) => move.clone().multiply(matrix);
+  return parts.map((part) => ({
+    ...part,
+    ...extra,
+    matrix: moved(part.matrix),
+    chamfers: part.chamfers?.map((chamfer) => ({ ...chamfer, matrix: moved(chamfer.matrix) })),
+  }));
 }
 
 function link(source, target, key, param) {
   if (downstream(target).has(source.id)) return toast("Циклическая связь");
-  if (key === "cut_model_id" && target.params.component_id === null) return toast("Сначала выберите компонент");
   target.links = { ...target.links, [key]: param ? { node: source.id, param } : { node: source.id } };
   target.params[key] = null;
   if (key === "cut_model_id") target.params.cut = "model";
@@ -527,98 +524,78 @@ function unlink(node, key) {
 }
 
 function paramPort(node, key) {
-  const title = linkedSource(node, key) ? "Отключить связь" : "Завести модель с выхода другой ноды";
+  const noun = key === "component_id" ? "компонент" : "модель";
+  const title = linkedSource(node, key) ? "Отключить связь" : `Получить ${noun} с выхода другой ноды`;
   const into = `<button type="button" class="port param${linkedSource(node, key) ? " linked" : ""}" data-param="${key}" data-data="${TYPES[node.type].links[key].join(" ")}" title="${title}" aria-label="${title}"></button>`;
   const given = graph.nodes.some((other) => Object.values(other.links ?? {}).some((link) => link.node === node.id && link.param === key));
-  const out = `<button type="button" class="port out param-out${given ? " linked" : ""}" data-param-out="${key}" data-data="${MODEL_DATA}" title="Отдать модель параметра" aria-label="Отдать модель параметра"></button>`;
+  const out = `<button type="button" class="port out param-out${given ? " linked" : ""}" data-param-out="${key}" data-data="${TYPES[node.type].links[key][0]}" title="Отдать ${noun} параметра" aria-label="Отдать ${noun} параметра"></button>`;
   return into + out;
 }
 
 function linkedPick(node, key) {
   const source = linkedSource(node, key);
-  const name = node.links[key].param ? `${label(source)} · Модель` : label(source);
-  return `<div class="pick linked" title="Модель приходит по связи">← ${esc(name)}</div>`;
+  const field = key === "component_id" ? "Компонент" : "Модель";
+  const name = node.links[key].param ? `${label(source)} · ${field}` : label(source);
+  return `<div class="pick linked" title="${field} приходит по связи">← ${esc(name)}</div>`;
 }
 
 function modelBody(node) {
+  return thumb(node) + modelField(node, "Модель");
+}
+
+function modelField(node, title) {
   const model = catalog.models[node.params.model_id];
   const lost = node.params.model_id !== null && !model;
   const note = lost ? `<p class="muted">Модель удалена из каталога. Выберите заново.</p>` : "";
-  const clear = model ? `<button type="button" data-pick-clear aria-label="Сбросить модель" title="Сбросить">×</button>` : "";
+  const clear = model ? `<button type="button" class="pick-clear" data-clear-param="model_id" aria-label="Сбросить модель" title="Сбросить">×</button>` : "";
   const pick = linkedSource(node, "model_id")
     ? linkedPick(node, "model_id")
     : `<div class="pick"><button type="button" data-pick-open="${esc(node.id)}" title="Выбрать модель">${esc(model?.name ?? "Выбрать")}</button>${clear}</div>`;
-  return `${thumb(node)}${note}<div class="field">${paramPort(node, "model_id")}<span>Модель</span>${pick}</div>`;
+  return `${note}<div class="field">${paramPort(node, "model_id")}<span>${title}</span>${pick}</div>`;
+}
+
+// Копии выреза расставляет превью по габариту рабочей копии: нода передаёт только число гнёзд на стороне.
+function socketGhost(node) {
+  const found = origin(node, "model_id");
+  const model = catalog.models[found.model];
+  const parts = found.node ? stepSide(found.node, false).parts : model ? [{ url: model.url, matrix: ORIGIN }] : [];
+  return parts.map(({ url, matrix }) => ({ url, matrix, ghost: true, sockets: node.params.per_side }));
+}
+
+function manualParts(node, role) {
+  return linkedParts(node, role + "_model_id", { ghost: role === "cut" });
+}
+
+function componentId(node) {
+  return origin(node, "component_id").model ?? null;
 }
 
 function componentParts(node) {
-  const base = catalog.models[catalog.components[node.params.component_id]?.base];
-  return base ? [{ url: base.url, matrix: placement(node.params.position, node.params.rotation) }] : [];
-}
-
-function cutterId(node) {
-  const { component_id, cut, cut_model_id } = node.params;
-  if (cut === "none") return null;
-  return cut === "model" ? cut_model_id : (catalog.components[component_id]?.cutter ?? null);
+  const base = catalog.models[catalog.components[componentId(node)]?.base];
+  return base ? [{ url: base.url, matrix: placement(node.params.position, node.params.rotation) }] : manualParts(node, "base");
 }
 
 function componentGhost(node) {
-  if (linkedSource(node, "cut_model_id")) return catalog.models[catalog.components[node.params.component_id]?.base] ? linkedParts(node, "cut_model_id", { ghost: true }) : [];
-  const component = catalog.components[node.params.component_id];
-  const cutter = catalog.models[cutterId(node)];
-  if (!cutter || !catalog.models[component?.base] || cutterId(node) === component.base) return [];
-  return [{ url: cutter.url, matrix: placement(node.params.position, node.params.rotation), ghost: true }];
-}
-
-function componentNote(node) {
-  const component = catalog.components[node.params.component_id];
-  if (node.params.component_id === null) return "Выберите компонент из каталога.";
-  if (!component) return "Компонент удалён из каталога. Выберите заново.";
-  if (component.base === null)
-    return `Нет основы. <a href="${esc(component.url)}" target="_blank">Открыть компонент</a>`;
-  return "";
-}
-
-function cutNote(node) {
-  const { component_id, cut, cut_model_id } = node.params;
-  const component = catalog.components[component_id];
-  if (linkedSource(node, "cut_model_id")) return "";
-  if (cut === "model") {
-    if (cut_model_id === null) return "Выберите модель выреза.";
-    if (!catalog.models[cut_model_id]) return "Модель выреза удалена из каталога. Выберите заново.";
-    if (cut_model_id === component?.base) return "Вырез совпадает с основой компонента. Смените или отключите вырез.";
-  }
-  if (cut === "component" && component) {
-    const cutter = catalog.models[component.cutter];
-    return cutter ? "Вырез компонента: " + esc(cutter.name) : "У компонента выреза нет.";
-  }
-  return "";
+  const cutter = catalog.models[catalog.components[componentId(node)]?.cutter];
+  return cutter ? [{ url: cutter.url, matrix: placement(node.params.position, node.params.rotation), ghost: true }] : manualParts(node, "cut");
 }
 
 function componentBody(node) {
-  const { component_id, cut, cut_model_id } = node.params;
-  const paragraph = (text) => (text ? `<p class="muted">${text}</p>` : "");
-  const linked = linkedSource(node, "cut_model_id");
-  const modes = Object.entries(CUT_MODES).map(
-    ([mode, title]) => `<option value="${mode}"${mode === cut ? " selected" : ""}>${title}</option>`,
-  );
-  const pick = linked
-    ? linkedPick(node, "cut_model_id")
-    : `<button type="button" data-pick-open="${esc(node.id)}:cut">${esc(catalog.models[cut_model_id]?.name ?? "Выбрать")} ▾</button>`;
-  return `${thumb(node)}${paragraph(componentNote(node))}<div class="field"><span>Компонент</span>
-<button type="button" data-component-open="${esc(node.id)}">${esc(catalog.components[component_id]?.name ?? "Выбрать")} ▾</button></div>
-<div class="field"><span>Вырез</span><select data-cut aria-label="Режим выреза"${linked ? " disabled" : ""}>${modes.join("")}</select></div>
-<div class="field">${paramPort(node, "cut_model_id")}<span>Модель</span>${pick}</div>${paragraph(cutNote(node))}`;
+  const component_id = componentId(node);
+  const component = catalog.components[component_id];
+  const selector = `<div class="field">${paramPort(node, "component_id")}<span>Компонент</span>${linkedSource(node, "component_id") ? linkedPick(node, "component_id") : `<div class="pick"><button data-component-open="${esc(node.id)}">${esc(catalog.components[component_id]?.name ?? "Выбрать")}</button>${component_id !== null ? '<button class="pick-clear" data-clear-param="component_id" aria-label="Сбросить компонент">×</button>' : ""}</div>`}</div>`;
+  const missing = ["base", "cut"].filter(role => !component?.[role === "cut" ? "cutter" : "base"]);
+  return thumb(node) + selector + missing.map(role => {
+      const key = role + "_model_id";
+      const model = catalog.models[node.params[key]];
+      const pick = linkedSource(node, key) ? linkedPick(node, key) : `<div class="pick"><button data-pick-open="${esc(node.id)}:${role}">${esc(model?.name ?? "Выбрать")}</button>${model ? `<button class="pick-clear" data-clear-param="${key}" aria-label="Сбросить модель">×</button>` : ""}</div>`;
+      return `<div class="field">${paramPort(node, key)}<span>${role === "base" ? "Основа" : "Вырез"}</span>${pick}</div>`;
+  }).join("");
 }
 
 // Выбор компонента и модели выреза проверяет сервер: в граф попадает только принятый выбор.
 async function chooseInstance(nodeId, change) {
-  const params = { ...find(nodeId).params, ...change };
-  const query = new URLSearchParams({
-    component_id: params.component_id ?? "",
-    cut: params.cut,
-    cut_model_id: params.cut_model_id ?? "",
-  });
+  const query = new URLSearchParams({ component_id: change.component_id, cut: "component" });
   let response;
   try {
     response = await fetch(`${board.dataset.instanceUrl}?${query}`);
@@ -841,7 +818,8 @@ function reveal(node) {
 // Выход отдаёт один вид данных, вход перечисляет принимаемые через пробел. Принимает порт или строку данных.
 function fits(output, input) {
   const given = output.dataset?.data ?? output;
-  return (input.dataset?.data ?? input).split(" ").includes(given);
+  const accepted = (input.dataset?.data ?? input).split(" ");
+  return given.split(" ").some(type => accepted.includes(type));
 }
 
 // Выход параметра отдаёт модель каталога, а не рабочую копию, поэтому в цепочку не встаёт.
@@ -850,15 +828,9 @@ function joins(outPort, inPort) {
 }
 
 function createMenu(event, portEl) {
-  if (portEl?.dataset.paramOut) return toast("Соедините с полем «Модель» другой ноды");
   const at = local(point(event));
   const fromOutput = portEl?.classList.contains("out");
-  const kinds = Object.keys(TYPES).filter((kind) => {
-    if (!portEl) return true;
-    const type = TYPES[kind];
-    return fromOutput ? type.input && fits(portEl, type.input.join(" ")) : type.output && fits(type.output, portEl);
-  });
-  const insert = (kind) => {
+  const insert = (kind, parameter) => {
     const node = {
       id: newId(),
       type: kind,
@@ -869,8 +841,12 @@ function createMenu(event, portEl) {
     };
     const other = portEl && owner(portEl);
     const key = portEl?.dataset.param;
-    if (key === "cut_model_id" && other.params.component_id === null) return toast("Сначала выберите компонент");
     graph.nodes.push(node);
+    if (parameter) {
+      link(other, node, parameter, portEl.dataset.paramOut);
+      reveal(node);
+      return;
+    }
     if (key) {
       link(node, other, key);
       reveal(node);
@@ -884,7 +860,23 @@ function createMenu(event, portEl) {
     reveal(node);
     TYPES[kind].created?.(node);
   };
-  popup(event, kinds.map((kind) => [TYPES[kind].title, () => insert(kind)]));
+  const options = [];
+  const labels = { component_id: "Компонент", model_id: "Модель", base_model_id: "Основа", cut_model_id: "Вырез" };
+  for (const [kind, type] of Object.entries(TYPES)) {
+    if (!portEl || (!portEl.dataset.paramOut && (fromOutput
+      ? type.input && fits(portEl, type.input.join(" "))
+      : type.output && fits(type.output, portEl)))) {
+      options.push([type.title, () => insert(kind)]);
+    }
+    if (!portEl?.dataset.paramOut) continue;
+    for (const [key, data] of Object.entries(type.links ?? {})) {
+      if (!fits(portEl, data.join(" "))) continue;
+      const name = type.linkTitles?.[key] ?? labels[key];
+      const title = name === type.title ? type.title : `${type.title} · ${name}`;
+      options.push([title, () => insert(kind, key)]);
+    }
+  }
+  popup(event, options);
 }
 
 function connect(source, target) {
@@ -1062,7 +1054,6 @@ document.addEventListener("pointerup", (event) => {
   if (target === portEl) {
     const node = owner(portEl);
     const key = portEl.dataset.param;
-    if (portEl.dataset.paramOut) return;
     if (key && node.links?.[key]) {
       unlink(node, key);
       return changed();
@@ -1110,7 +1101,6 @@ board.addEventListener("click", (event) => {
   if (!button) return;
   if (button.dataset.zoom) return zoom(+button.dataset.zoom);
   if (button.id === "fit") return fit();
-  if (button.dataset.act?.startsWith("publish")) return publish(owner(button).id, button.dataset.act === "publish-separate", button.dataset.existing);
   if (button.dataset.act === "fold") return fold(owner(button));
   if (button.dataset.act === "run") return runStart(owner(button));
   if (button.dataset.act === "more") nodeMenu(owner(button), event);
@@ -1121,8 +1111,12 @@ board.addEventListener("input", (event) => {
   const text = event.target.value.trim().replace(",", ".");
   const value = Number(text);
   if (!key || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text) || !Number.isFinite(value)) return;
+  if (event.target.dataset.positive !== undefined && value <= 0) return;
+  if (event.target.dataset.integer !== undefined && !Number.isInteger(value)) return;
   const [name, index] = key.split(".");
-  owner(event.target).params[name][index] = value;
+  const params = owner(event.target).params;
+  if (index === undefined) params[name] = value;
+  else (params[name] ??= [0, 0, 0])[index] = value;
   showStates();
   save();
 });
@@ -1132,7 +1126,11 @@ board.addEventListener("input", (event) => {
   if (!key) return;
   const node = owner(event.target);
   node.params[key] = event.target.value;
-  showPublish(node);
+  if (key === "model_name") {
+    const card = element(node);
+    card.querySelector(".head").className = headClass(node);
+    card.querySelector("footer").outerHTML = footer(node);
+  }
   save();
 });
 
@@ -1140,26 +1138,13 @@ board.addEventListener("change", (event) => {
   if (event.target.dataset.text) record();
 });
 
-board.addEventListener("change", (event) => {
-  const { flag, collection } = event.target.dataset;
-  if (!flag && !collection) return;
-  const node = owner(event.target);
-  if (flag) node.params[flag] = event.target.checked;
-  else {
-    const chosen = chosenCollections(node).filter((id) => id !== Number(collection));
-    node.params.product_collections = event.target.checked ? [...chosen, Number(collection)] : chosen;
-  }
-  record();
-  paint();
-  save();
-});
-
 // Пустое или недописанное число в граф не попадает: поле возвращается к сохранённому значению.
 board.addEventListener("change", (event) => {
   const key = event.target.dataset.set;
   if (!key) return;
   const [name, index] = key.split(".");
-  event.target.value = owner(event.target).params[name][index];
+  const params = owner(event.target).params;
+  event.target.value = index === undefined ? params[name] : (params[name]?.[index] ?? 0);
   record();
 });
 
@@ -1167,7 +1152,12 @@ setupPicker((slot, modelId, url, name) => {
   const [nodeId, role] = slot.split(":");
   const node = find(nodeId);
   if (!node) return;
-  if (role === "cut") return chooseInstance(nodeId, { cut: "model", cut_model_id: Number(modelId) });
+  if (role) {
+    catalog.models[modelId] = {name, url};
+    node.params[role + "_model_id"] = Number(modelId);
+    if (role === "cut") node.params.cut = "model";
+    return changed();
+  }
   catalog.models[modelId] = { name, url };
   node.params.model_id = Number(modelId);
   changed();
@@ -1183,23 +1173,24 @@ board.addEventListener("dblclick", (event) => {
 });
 
 board.addEventListener("click", (event) => {
-  if (!event.target.closest("[data-pick-clear]")) return;
-  owner(event.target).params.model_id = null;
-  changed();
-});
+  const button = event.target.closest("[data-clear-param]");
+  if (!button) return;
+  const node = owner(button);
+  const el = button.closest(".node");
+  const previous = getComputedStyle(el);
+  const minWidth = previous.width;
+  const minHeight = previous.height;
+  const key = button.dataset.clearParam;
+  node.params[key] = null;
+  if (key === "cut_model_id") node.params.cut = "component";
 
-board.addEventListener("change", (event) => {
-  if (!event.target.matches("select[data-cut]")) return;
-  const node = owner(event.target);
-  const mode = event.target.value;
-  if (mode !== "model") {
-    Object.assign(node.params, { cut: mode, cut_model_id: null });
-    return changed();
-  }
-  // Режим «Другая модель» включается только после выбора модели.
-  event.target.value = node.params.cut;
-  if (node.params.component_id === null) return toast("Сначала выберите компонент");
-  element(node).querySelector('[data-pick-open$=":cut"]').click();
+  el.outerHTML = card({ ...node, width: null, height: null });
+  const updated = element(node);
+  Object.assign(updated.style, { minWidth, minHeight });
+  const size = getComputedStyle(updated);
+  node.width = parseFloat(size.width);
+  node.height = parseFloat(size.height);
+  changed();
 });
 
 const componentDialog = document.getElementById("component-dialog");
@@ -1236,9 +1227,8 @@ document.addEventListener("keydown", (event) => {
 
 addEventListener("resize", () => lines());
 
-// Коллекции, удалённые из каталога, уходят из выбора вместе с ближайшим автосохранением.
-for (const node of graph.nodes) if (node.params.product_collections) node.params.product_collections = chosenCollections(node);
 states = JSON.parse(document.getElementById("flow-states-data").textContent);
 calculated = Object.fromEntries(graph.nodes.map((node) => [node.id, signature(node)]));
 paint();
 if (!graph.view) fit();
+syncCatalog();

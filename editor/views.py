@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.cache import patch_vary_headers
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from library.models import Collection, normalize_name
+from library.models import Product, normalize_name
 from library.services import LibraryError
 
 from . import calculation, saving, services
@@ -83,9 +83,7 @@ def _flow_page(request, opened, **extra):
         "models": services.catalog_models(opened.graph),
         "components": services.catalog_components(opened.graph),
     }
-    saved = services.saved_models(opened.graph)
-    collections = [{"id": collection.pk, "name": collection.name} for collection in Collection.objects.all()]
-    context = {**NAV, "flow": opened, "catalog": catalog, "saved": saved, "collections": collections, **_states(opened), **extra}
+    context = {**NAV, "flow": opened, "catalog": catalog, **_states(opened), **extra}
     return render(request, "editor/flow.html", context)
 
 
@@ -103,10 +101,12 @@ def flow_states(request, pk):
 @_flow_or_404
 def flow_run(request, pk):
     start = request.POST.get("start")
-    started = calculation.start(pk, {start} if start else None)
-    response = render(request, "editor/_states.html", _states(Flow.objects.get(pk=pk)))
-    if not started:
-        response["HX-Trigger"] = "run-refused"
+    initial_states = calculation.start(pk, {start} if start else None)
+    flow = Flow.objects.get(pk=pk)
+    if initial_states is not None:
+        return render(request, "editor/_states.html", {"flow": flow, "states": initial_states, "running": True})
+    response = render(request, "editor/_states.html", _states(flow))
+    response["HX-Trigger"] = "run-refused"
     return response
 
 
@@ -128,22 +128,12 @@ def _link(resource):
 @_refusals("Выбор модели записан неверно.")
 def flow_save_result(request, pk, node_id):
     preview = request.FILES.get("preview")
-    existing = request.POST.get("existing_model")
-    try:
-        saved = saving.save_result(
-            pk,
-            node_id,
-            preview_png=preview.read() if preview else b"",
-            allow_duplicate=bool(request.POST.get("allow_duplicate")),
-            existing_model=int(existing) if existing else None,
-        )
-    except saving.DuplicateResult as error:
-        duplicates = [_link(model) for model in error.duplicates]
-        return JsonResponse({"error": str(error), "duplicates": duplicates}, status=409)
-    answer = {"model": _link(saved.model)}
-    if saved.product:
-        answer["product"] = _link(saved.product)
-    return JsonResponse(answer)
+    resource = saving.save_result(
+        pk, node_id, preview_png=preview.read() if preview else b"", expected_url=request.POST.get("result_url")
+    )
+    if isinstance(resource, Product):
+        return JsonResponse({"product": _link(resource), "model": _link(resource.model)})
+    return JsonResponse({"model": _link(resource)})
 
 
 @require_GET

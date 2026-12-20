@@ -72,9 +72,9 @@
 .node .pick { display: flex; align-items: center; }
 .node .field .pick button { flex: none; padding: 0; border: 0; background: transparent; color: inherit; font-weight: inherit; outline: none; }
 .node .field .pick button:first-child { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.node .pick [data-pick-clear] { visibility: hidden; margin-left: 6px; color: var(--muted); font-size: 15px; line-height: 1.2; }
-.node .pick:hover [data-pick-clear], .node .pick:focus-within [data-pick-clear] { visibility: visible; }
-.node .pick [data-pick-clear]:hover { color: var(--alert-text); }
+.node .pick .pick-clear { visibility: hidden; margin-left: 6px; color: var(--muted); font-size: 15px; line-height: 1.2; }
+.node .pick:hover .pick-clear, .node .pick:has(:focus-visible) .pick-clear { visibility: visible; }
+.node .pick .pick-clear:hover { color: var(--alert-text); }
 .node:has(.pad) { display: flex; flex-direction: column; }
 .node .pad { flex: 1 1 auto; min-height: 0; overflow: hidden auto; }
 .node .xyz { flex: 1; min-width: 0; display: flex; gap: 4px; }
@@ -106,8 +106,6 @@
 .node .art button { position: absolute; top: 6px; right: 6px; padding: 1px 7px; }
 
 .step-view { width: min(980px, calc(100vw - 32px)); }
-.step-view .step-modes { margin-top: 14px; }
-.step-view .step-modes button[aria-pressed=true] { background: #22664e; color: white; border-color: transparent; }
 .step-view .viewer { flex: 1 1 auto; aspect-ratio: auto; height: clamp(260px, 58vh, 680px); min-height: 200px; margin: 12px 0; }
 .step-view.full { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
 .step-view.full .viewer { height: auto; }

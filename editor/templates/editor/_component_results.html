@@ -1,5 +1,5 @@
 {% for component in components %}
-<button type="button" class="picked" data-pick-component="{{ component.pk }}"{% if not component.model_id %} disabled{% endif %}>
+<button type="button" class="picked" data-pick-component="{{ component.pk }}">
   <span class="art">{% if component.model.preview %}<img src="{{ component.model.preview_url }}" alt="" loading="lazy">{% endif %}</span>
   <span><b>{{ component.name }}</b><small>{% if component.model_id %}ID {{ component.pk }}{% else %}Нет основы{% endif %}</small></span>
 </button>

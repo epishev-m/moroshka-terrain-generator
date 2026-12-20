@@ -209,6 +209,12 @@ class ModelNodePageTests(TestCase):
         self.assertEqual(json.loads(parse_graph(self.client.get(self.page_url))), sent)
         self.assertEqual(self.catalog(), {"models": {}, "components": {}})
 
+    def test_step_view_opens_without_comparison_controls(self):
+        page = self.client.get(self.page_url)
+        self.assertContains(page, 'id="step-dialog"')
+        self.assertNotContains(page, 'data-mode="before"')
+        self.assertNotContains(page, 'data-mode="after"')
+
     def test_canvas_page_offers_catalog_search_for_models(self):
         make_model("Плита бетонная")
         make_model("Стена")
@@ -250,7 +256,7 @@ class ComponentNodePageTests(TestCase):
         )
         self.assertEqual(set(catalog["models"]), {str(hatch.model_id), str(opening.pk)})
 
-    def test_component_choice_searches_by_name_and_disables_components_without_base(self):
+    def test_component_choice_searches_by_name_and_allows_components_without_base(self):
         hatch = make_component("Люк")
         empty = Component.objects.create(name="Заготовка люка")
         only_cutout = Component.objects.create(name="Люк без детали", cutter=make_model("Проём"))
@@ -261,7 +267,7 @@ class ComponentNodePageTests(TestCase):
         self.assertNotIn("Решётка", found)
         self.assertRegex(found, rf'data-pick-component="{hatch.pk}">')
         for bare in (empty, only_cutout):
-            self.assertRegex(found, rf'data-pick-component="{bare.pk}" disabled>')
+            self.assertRegex(found, rf'data-pick-component="{bare.pk}">')
         self.assertEqual(found.count("Нет основы"), 2)
         self.assertContains(self.client.get(picker), "Решётка")
         self.assertContains(self.client.get(picker, {"q": "нет такого"}), "не подходит ни один компонент")
@@ -283,7 +289,7 @@ class ComponentNodePageTests(TestCase):
     def test_component_without_base_and_malformed_choice_are_refused(self):
         bare = Component.objects.create(name="Заготовка люка")
         refused = self.client.get(self.instance_url, {"component_id": bare.pk, "cut": "component"})
-        self.assertEqual((refused.status_code, refused.json()["error"]), (400, "Нет основы."))
+        self.assertEqual(refused.status_code, 200)
         for query in ({"component_id": "abc", "cut": "none"}, {"cut": "none"}, {"component_id": bare.pk}):
             with self.subTest(query):
                 self.assertEqual(self.client.get(self.instance_url, query).status_code, 400)

@@ -85,7 +85,6 @@ class GraphTests(TestCase):
         cases = {
             "неизвестный тип": graph(start(), node("a", "effect", "s")),
             "вход у старта": graph(start(), start("t") | {"input": "s"}),
-            "выход у результата": graph(start(), node("a", "result", "s"), node("b", "result", "a")),
             "два входа": graph(start(), start("t"), node("a", "result", ["s", "t"])),
             "связь с собой": graph(node("a", "result", "a")),
             "вход от неизвестной ноды": graph(start(), node("a", "result", "нет")),
@@ -223,6 +222,91 @@ class ModelNodeTests(TestCase):
 def component(node_id, source=None, **params):
     defaults = {"component_id": None, "cut": "component", "cut_model_id": None, "position": [0, 0, 0], "rotation": [0, 0, 0]}
     return node(node_id, "component", source, **defaults | params)
+
+
+class ChamferNodeTests(TestCase):
+    def test_chamfer_after_model_or_component_is_stored(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            model("a", "s", model_id=7),
+            node("f", "chamfer", "a", size=0.5),
+            component("c", "f", component_id=3),
+            node("g", "chamfer", "c", size=1),
+            linked(model("m", "s"), model_id="g"),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_invalid_chamfer_is_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "нет размера": node("f", "chamfer", "a"),
+            "нулевой размер": node("f", "chamfer", "a", size=0),
+            "отрицательный размер": node("f", "chamfer", "a", size=-1),
+            "размер строкой": node("f", "chamfer", "a", size="0.5"),
+            "сразу после старта": node("f", "chamfer", "s", size=0.5),
+        }
+        for label, broken in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(flow.pk, graph(start(), model("a", "s", model_id=7), broken))
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
+
+
+def mount_holes(node_id, source=None, **params):
+    return node(node_id, "mount_holes", source, **{"per_side": 2, "model_id": None} | params)
+
+
+class MountHolesNodeTests(TestCase):
+    def test_mount_holes_after_model_or_component_are_stored(self):
+        flow = services.create_flow("Пол")
+        sent = graph(
+            start(),
+            start("t", "Вырез"),
+            model("p", "t", model_id=5),
+            model("a", "s", model_id=7),
+            mount_holes("h", "a", model_id=5),
+            component("c", "h", component_id=3),
+            linked(mount_holes("g", "c", per_side=3), model_id="p"),
+            linked(model("m", "s"), model_id=("h", "model_id")),
+            node("r", "result", "g"),
+        )
+        services.save_graph(flow.pk, sent)
+        flow.refresh_from_db()
+        self.assertEqual(flow.graph, sent)
+
+    def test_catalog_models_include_the_cutter(self):
+        cutter = make_model("Гнездо")
+        sent = graph(start(), model("a", "s", model_id=7), mount_holes("h", "a", model_id=cutter.pk))
+        self.assertEqual(services.catalog_models(sent), {str(cutter.pk): {"name": "Гнездо", "url": cutter.viewer_url}})
+
+    def test_invalid_mount_holes_are_rejected(self):
+        flow = services.create_flow("Пол")
+        before = flow.graph
+        cases = {
+            "нет числа": node("h", "mount_holes", "a", model_id=None),
+            "ноль на стороне": mount_holes("h", "a", per_side=0),
+            "дробное число": mount_holes("h", "a", per_side=1.5),
+            "число строкой": mount_holes("h", "a", per_side="2"),
+            "число флажком": mount_holes("h", "a", per_side=True),
+            "нет ссылки на вырез": node("h", "mount_holes", "a", per_side=2),
+            "вырез строкой": mount_holes("h", "a", model_id="5"),
+            "вырез каталога при связи": linked(mount_holes("h", "a", model_id=5), model_id="a"),
+            "компонент в вырезе": linked(mount_holes("h", "a"), model_id="k"),
+            "сразу после старта": mount_holes("h", "s"),
+        }
+        for label, broken in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(LibraryError):
+                    services.save_graph(
+                        flow.pk, graph(start(), model("a", "s", model_id=7), component("k", "s"), broken)
+                    )
+                flow.refresh_from_db()
+                self.assertEqual(flow.graph, before)
 
 
 class ComponentNodeTests(TestCase):
@@ -402,7 +486,7 @@ def linked(item, **links):
 
 
 class ParameterLinkTests(TestCase):
-    def test_model_parameters_fed_from_any_output_are_stored_and_returned(self):
+    def test_model_parameters_fed_from_model_output_are_stored_and_returned(self):
         flow = services.create_flow("Пол")
         sent = graph(
             start(),
@@ -410,8 +494,7 @@ class ParameterLinkTests(TestCase):
             model("p", "t", model_id=7),
             linked(model("a", "s"), model_id="p"),
             linked(component("b", "a", component_id=3, cut="model"), cut_model_id="p"),
-            linked(model("c", "b"), model_id="b2"),
-            component("b2", "s", component_id=3),
+            linked(model("c", "b"), model_id="p"),
         )
         services.save_graph(flow.pk, sent)
         flow.refresh_from_db()
@@ -422,13 +505,14 @@ class ParameterLinkTests(TestCase):
         before = flow.graph
         cases = {
             "связи не словарь": [linked(model("a"), model_id="m") | {"links": ["m"]}],
+            "компонент в параметре модели": [component("k", "s"), linked(model("a"), model_id="k")],
+            "модель в параметре компонента": [linked(component("k"), component_id="m")],
             "от старта": [linked(model("a"), model_id="s")],
             "вырез от старта": [linked(component("b", component_id=3, cut="model"), cut_model_id="s")],
             "чужой параметр": [linked(model("a"), position="m")],
             "вырез у модели": [linked(model("a"), cut_model_id="m")],
             "у результата": [linked(node("r", "result"), model_id="m")],
             "нет ноды": [linked(model("a"), model_id="x")],
-            "от результата": [node("r", "result", "s"), linked(model("a"), model_id="r")],
             "модель каталога при связи": [linked(model("a", model_id=7), model_id="m")],
             "вырез не в режиме модели": [linked(component("b"), cut_model_id="m")],
             "вырез каталога при связи": [linked(component("b", cut="model", cut_model_id=7), cut_model_id="m")],
@@ -465,6 +549,17 @@ class ParameterLinkTests(TestCase):
         services.save_graph(flow.pk, sent)
         flow.refresh_from_db()
         self.assertEqual(flow.graph, sent)
+
+    def test_component_parameter_passes_catalog_reference_through_links(self):
+        sent = graph(start(), component("a", "s", component_id=3),
+                     linked(component("b"), component_id="a"),
+                     linked(component("c"), component_id=("b", "component_id")))
+        services.check_graph(sent)
+        resolved = services.resolve_links(sent)
+        self.assertEqual(resolved["nodes"][-1]["params"]["component_id"], 3)
+        with self.assertRaises(LibraryError):
+            services.check_graph(graph(start(), model("m", "s"),
+                                       linked(component("b"), component_id=("m", "model_id"))))
 
     def test_broken_parameter_output_links_are_rejected(self):
         flow = services.create_flow("Пол")
